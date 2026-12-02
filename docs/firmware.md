@@ -51,26 +51,43 @@ The JSON payload published by the ESP32 is managed by Node-RED using a Split-Rou
 *   **Path 1 (WebSockets):** All incoming data is routed directly to the frontend dashboard for 1Hz real-time updates during an emergency.
 *   **Path 2 (InfluxDB):** Data routed to the database passes through a Rate Limiting node (max 1 message per 10 seconds) to prevent TSDB disk bloat during burst mode.
 
-## 7. Telegram Alerting & Rate Limiting (Node-RED)
-To prevent Telegram Bot API bans (spamming) during the 1-second emergency burst mode, Node-RED handles alerts through a strict routing and throttling sequence:
+## 7. Centralized Fleet Telegram Hub & Alert Routing (Node-RED)
+All Telegram communication is handled exclusively by **one centralized Telegram Bot on Node-RED** (`node-red-contrib-telegrambot`). Neither the Main Node (`ESP32-S3-N16R8`) nor the Gateway Node (`Seeed Studio XIAO ESP32C3`) runs `UniversalTelegramBot`, polls `getUpdates`, or stores Telegram Bot Tokens / Chat IDs on-chip.
 
-*   **`Switch` Node (Logic Routing):** Evaluates `msg.payload.state`. Drops State 0 (Normal) to prevent unnecessary processing, and routes States 1, 2, 3, and 4 to their respective alert paths.
-*   **`RBE` Node (Report by Exception):** Acts as a critical spam-blocker. It stops the continuous 1Hz data stream, only allowing an alert to pass through to Telegram if the `state` value has *changed* (e.g., only sends one message the exact moment it transitions from Warning to Emergency).
-*   **`Function` Node (Message Formatting):** Executes JavaScript to parse the JSON (`temp`, `tvoc`, `state`) and concatenates it into a human-readable text string with contextual emergency emojis.
-*   **`Telegram Sender` Node:** Utilizes the `node-red-contrib-telegrambot` palette to receive the formatted string and push it securely to the designated Chat ID.
+*   **Benefits:** Eliminates Telegram `409 Conflict` polling collisions across multiple boards, prevents duplicate hazard messages, and reclaims ~50–70 KB of RAM + TLS overhead on each ESP32.
+*   **Always-On Alerting:** Alerts are always active via Node-RED (no enable/disable toggle in the ESP32 GUI that could be accidentally left off).
+*   **Scalable Fleet MQTT Identity (`esp32_fleet`):** Every ESP32 authenticates to Mosquitto using the shared low-privilege **`esp32_fleet`** account (stored in git-ignored `data/config.json`) and identifies itself by its configured GUI **`Device Name`** (`<node>`, e.g., `lab_main_s3`, `lab_gateway_xiao`).
+*   **Hazard Alerting & Rate Limiting (RBE):**
+    *   **State-Change Filtering:** Node-RED evaluates `msg.payload.state` on `+/telemetry`, ignores steady-state 1 Hz repeats (Report-by-Exception), and dispatches instant Telegram + FCM alerts only when transitioning into States `1–4` or recovering to State `0`.
+*   **Fleet Lifecycle & Interactive Commands (Single Bot for All Boards):**
+    *   **Boot-Up IP & LWT Offline Alerts:** On MQTT connect, each ESP32 publishes retained `<node>/boot` (LAN IP, board type, SSID, RSSI, FW/FS version, LoRa status) and retained `<node>/online` (`"online"`), with an MQTT Last Will (`"offline"`). Node-RED notifies Telegram whenever a board boots online (with its IP) or unexpectedly drops offline.
+    *   **OTA & Test/Periodic Alerts:** Each ESP32 publishes Remote GitHub OTA progress to `<node>/ota/status` and GUI **Send Test Message** / **`Alert Every`** periodic summaries to `<node>/alert`, which Node-RED relays to Telegram.
+    *   **Live GUI Telegram Status:** Node-RED publishes retained `"connected"` / `"not_configured"` (and LWT `"offline"`) to **`nodered/telegram/status`**, which every ESP32 subscribes to in order to display an accurate live **Telegram Bot Connected / Disconnected** indicator on its web portal.
+    *   **Fleet Commands:** Node-RED handles `/nodes`, `/status [node]`, `/sensors [node]`, `/health [node]`, `/ota <node>`, and `/help` (dispatching `{"cmd":"health"|"ota"|"reboot"}` on `<node>/cmd` and relaying `<node>/health` & `<node>/ota/status` replies).
 
 ## 8. File System (LittleFS) & Admin Dashboard
-The ESP32-S3 hosts an embedded Single Page Application (SPA) dashboard used strictly as an **Admin Maintenance Portal** (for Wi-Fi setup, sensor threshold adjustments, diagnostics, and OTA updates). This operates completely independently of the Node-RED live operator feed.
+Both the Main Node and Gateway Node host an embedded **3-tab Admin Maintenance Portal** (plus Cookie-session Login) served from LittleFS (`WebServer` on port 80, Core 0), with Light/Dark theme support and `WIFI_AP_STA` fallback access (`192.168.4.1`).
 
-### Memory Allocation & Web Server
-*   **Capacity:** Out of the available flash memory, ~1.5MB is partitioned for LittleFS. The static dashboard files (HTML, CSS, JS) are gzip-compressed (`index.html.gz`) to consume less than 100KB, leaving ample room for potential offline data logging.
-*   **Asynchronous Processing (`ESPAsyncWebServer`):** The web server runs exclusively on **Core 0**. It handles multiple client connections asynchronously, guaranteeing that HTTP requests never block or delay the Core 1 hardware safety interrupts.
-*   **AJAX & REST APIs:** The ESP32 does not build HTML dynamically. It serves the static files once, and the browser's JavaScript uses background AJAX requests to hit ESP32 REST API endpoints (e.g., `GET /api/health`, `GET /api/config`). The ESP32 responds with lightweight JSON (CPU temp, free heap, RSSI, active state) to populate the UI.
+### 3-Tab Embedded GUI Architecture
+1.  **`Dashboard` (`/`) — Redesigned Full-Width Layout:**
+    *   **Top Info Row:** IP address, Network status, active Safety State badge (plus LoRa 433 MHz radio status on Gateway).
+    *   **Row 1 (Top, Side-by-Side):** **`Wi-Fi Credentials`** (left: SSID, Scan, Password) paired side-by-side with **`Authentication Process`** (right: change portal username/password).
+    *   **Row 2 (Middle, Full-Width):** **`ESP32 Health`** (Main) / **`XIAO ESP32C3 Health & LoRa Receiver`** (Gateway) — metric cards arranged neatly across in an even horizontal row (`Internal Temp`, `Free Heap`, `WiFi RSSI`, `CPU Freq`, `Uptime`; plus `LoRa Packets RX` & `Last LoRa RSSI` on Gateway).
+    *   **Row 3 (Bottom, Full-Width — Main Node ONLY, directly under Health):** **`Live Sensor Readings & Actuators`** polled via `GET /getSensors` — displays BME280 (`Temperature °C`, `Humidity %`, `Pressure hPa`), SGP30 (`TVOC ppb`, `eCO2 ppm`), `IR Flame`, `HLK-LD2410C Radar` (`Presence` + `Target Distance cm`), and live actuator badges (`Exhaust Fan`, `Sprinkler / Atomizer`, `Buzzer`).
+2.  **`IoT & Alerts` (`/iot`) — Merged IoT + Telegram Tab (Both Nodes):**
+    *   *(Replaces the former separate `/iot` and `/telegram` pages; `/telegram` redirects to `/iot`.)*
+    *   **Top Status Bar:** Two live badges — **`MQTT Broker`** (`Connected` / `Disconnected`) and **`Telegram Bot (Node-RED)`** (`Connected` / `Disconnected`, driven by retained `nodered/telegram/status`).
+    *   **Device Settings:** Single **`Device Name`** field (`lab_main_s3`, `lab_gateway_xiao`, etc.). All broker connection mode, protocol, host, port, WS path, MQTT login, and Telegram Bot Token / Chat ID fields are removed from the UI.
+    *   **Alert Settings (directly under Device Name):** Always-on Telegram alerts (no disable toggle), **`Alert Every`** periodic report timer (`seconds` / `minutes` / `hours`; `0 = disabled`), automatic alert summary chips, followed by **`Save & Apply`** and **`Send Test Message`** buttons.
+    *   **Fleet Bot Commands Reference:** Table documenting `/nodes`, `/status`, `/sensors`, `/health`, `/ota`, and `/help`.
+3.  **`System Update` (`/update`):**
+    *   On-demand **`Check for Update`** button (Remote GitHub OTA with strict same-version guard) + manual Firmware (`.bin`) and LittleFS (`.bin`) upload.
 
-### Non-Volatile Data Management
-Writing to flash memory briefly halts the CPU. To maintain industrial reliability, writes are strictly managed:
-*   **Dynamic Configuration (`config.json`):** Stores network credentials and safety thresholds. Parsed via `ArduinoJson` during `setup()`, eliminating hardcoded variables.
-*   **SGP30 Baseline (`baseline.txt`):** Prevents the 12-hour MOX sensor recalibration cycle on reboot. A low-priority Core 0 task saves the baseline once per hour. Hardware interrupts are briefly muted for ~10ms during this flash write to prevent ISR watchdog faults.
+### Non-Volatile Data & MQTT Credentials Strategy (Option 2)
+Writing to flash memory briefly halts the CPU. On the Main Node, the `GPIO 4` flame ISR is detached briefly during flash writes to prevent watchdog faults:
+*   **Hardcoded Public Broker Endpoint:** `wss://lab-mqtt.ikmaliman.my:443/mqtt` is compiled directly into `main_node.ino` and `gateway_node.ino` (public endpoint, zero secret exposure).
+*   **Dynamic Configuration (`data/config.json`, git-ignored):** Stores Wi-Fi SSID/password, `deviceName`, `alertEveryVal` / `alertEveryUnit`, and the shared fleet MQTT credentials (`mqttUser: "esp32_fleet"`, `mqttPass`). Uploaded once via LittleFS and automatically backed up to RAM and restored across every LittleFS OTA update (`backupConfigs()` / `restoreConfigs()`), keeping zero secrets in Git and zero secrets inside compiled `.bin` OTA images.
+*   **SGP30 Baseline (`/baseline.txt`, Main Node):** Saved hourly during clean-air operation (`STATE_NORMAL` && `TVOC < 200`) and purged automatically if stale after extended power-off.
 
 ### OTA Updates & Memory Persistence
 The flash memory utilizes a custom partition table separating application logic from stored data.
@@ -98,7 +115,7 @@ The ESP32 flash memory is governed by a custom partition table separating the ap
 *   **Board:** `XIAO_ESP32C3` (under `esp32` by Espressif Systems v3.x)
 *   **USB CDC On Boot:** `Enabled`
 *   **Flash Size:** `4MB (32Mb)`
-*   **Partition Scheme:** `Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)` *(ensures TLS + WebServer + MQTT + Telegram fit in dual OTA slots with LittleFS support)*
+*   **Partition Scheme:** `Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)` *(ensures TLS + WebServer + WSS MQTT + LoRa fit in dual OTA slots with LittleFS support)*
 *   **LoRa SPI Initialization:** `SPI.begin(4, 5, 6, 7);` (`SCK=D2`, `MISO=D3`, `MOSI=D4`, `CS=D5`) followed by `LoRa.setPins(7, 3, 10);` (`CS=D5`, `RST=D1`, `DIO0=D10`) at `433E6`
 *   **GitHub OTA Auto-Build:** `.github/workflows/build-gateway.yml` compiles `firmware/gateway_firmware.bin`, packs `firmware/gateway_littlefs.bin`, and syncs `firmware/gateway_version.json` on pushes to `firmware/gateway_node/**`.
 
@@ -111,10 +128,13 @@ The ESP32 flash memory is governed by a custom partition table separating the ap
 | **HLK-LD2410 Radar** | `MyLD2410` | Iavor Veltchev | `HardwareSerial(1)` at `256000` baud (`RX=18`, `TX=17`) |
 | **LoRa SX1278 (433 MHz)** | `LoRa` | Sandeep Mistry | `SPI.begin(12, 13, 11, 10)` + `LoRa.setPins(10, 14, 15)` at `433E6` |
 | **WS2812B ARGB LED** | `Adafruit NeoPixel` | Adafruit | Data on `GPIO 21` |
-| **Async Web Portal** | `ESPAsyncWebServer` + `AsyncTCP` | `ESP32Async` | Core 3.x compatible forks |
-| **JSON & MQTT** | `ArduinoJson` (v7.x) + `PubSubClient` | Benoit Blanchon / Nick O'Leary | `mqttClient.setBufferSize(512)` |
+| **Embedded Web Portal** | `WebServer` + `LittleFS` | Espressif Core 3.x | Bundled with `esp32` core; serves 3-tab GUI (`Dashboard`, `IoT & Alerts`, `System Update`) |
+| **JSON, MQTT & WSS** | `ArduinoJson` (v7.x) + `PubSubClient` + `WebSockets` | Benoit Blanchon / Nick O'Leary / Links2004 | `mqtt.setBufferSize(512)`; connects via `wss://lab-mqtt.ikmaliman.my:443/mqtt` using `esp32_fleet` |
+| **Telegram Bot** | *(Removed from ESP32)* | Handled by Node-RED | Do **not** install `UniversalTelegramBot` on ESP32; all Telegram I/O runs centrally on Node-RED (`node-red-contrib-telegrambot`) |
 
-### Telemetry JSON Schema (MQTT & LoRa Fallback)
+### Fleet MQTT Payload Schemas (Main Node & Gateway Node)
+
+**1. Telemetry (`<node>/telemetry` — MQTT & LoRa Fallback):**
 ```json
 {
   "node": "lab_main_s3",
@@ -130,3 +150,50 @@ The ESP32 flash memory is governed by a custom partition table separating the ap
   "uptime_s": 3600
 }
 ```
+
+**2. Boot-Up Online Notice (`<node>/boot` — Retained, triggers Telegram IP notification):**
+```json
+{
+  "node": "lab_main_s3",
+  "board": "ESP32-S3-N16R8",
+  "ip": "192.168.1.50",
+  "ssid": "LabWiFi",
+  "rssi": -58,
+  "fw": 1.4,
+  "fs": 1.3,
+  "lora_ready": true
+}
+```
+
+**3. Online / LWT (`<node>/online` — Retained):** `"online"` on connect; MQTT LWT publishes `"offline"` on drop.
+
+**4. Live Health Reply (`<node>/health` — in response to `<node>/cmd`):**
+```json
+{
+  "node": "lab_gateway_xiao",
+  "ip": "192.168.1.51",
+  "chip_temp": 41.5,
+  "free_heap_kb": 195,
+  "free_psram_kb": 0,
+  "rssi": -61,
+  "cpu_mhz": 160,
+  "uptime_s": 7200,
+  "fw": 1.1,
+  "fs": 1.1,
+  "lora_ready": true,
+  "lora_rx_count": 14,
+  "lora_rssi": -74
+}
+```
+
+**5. OTA Progress (`<node>/ota/status`) & GUI Test/Periodic Alerts (`<node>/alert`):**
+```json
+{ "node": "lab_main_s3", "status": "up_to_date", "message": "System is already up to date (Firmware v1.4, LittleFS v1.3)." }
+```
+```json
+{ "node": "lab_main_s3", "type": "test", "message": "Test alert from lab_main_s3 (IP: 192.168.1.50)" }
+```
+
+**6. Inbound Node-RED Fleet Commands (`<node>/cmd`) & Bot Status (`nodered/telegram/status`):**
+*   Node-RED → ESP (`<node>/cmd`): `{"cmd":"health"}`, `{"cmd":"ota"}`, or `{"cmd":"reboot"}`
+*   Node-RED → All ESPs (`nodered/telegram/status`, retained): `"connected"`, `"not_configured"`, or `"offline"` (LWT)

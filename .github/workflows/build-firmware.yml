@@ -39,7 +39,6 @@ jobs:
           arduino-cli lib install "Adafruit NeoPixel"
           arduino-cli lib install "ArduinoJson"
           arduino-cli lib install "PubSubClient"
-          arduino-cli lib install "UniversalTelegramBot" --no-deps
           arduino-cli lib install "WebSockets"
 
       - name: Compile ESP32-S3-N16R8 Firmware
@@ -59,13 +58,15 @@ jobs:
 
       - name: Build LittleFS Image (.bin)
         run: |
-          # Ensure default config.json exists in data/ (since local config.json is git-ignored)
-          if [ ! -f firmware/main_node/data/config.json ]; then
-            cp firmware/main_node/data/config.example.json firmware/main_node/data/config.json
+          mkdir -p build/littlefs_data
+          cp -r firmware/main_node/data/* build/littlefs_data/
+          # Ensure default config.json exists in staged LittleFS (local config.json is git-ignored)
+          if [ ! -f build/littlefs_data/config.json ]; then
+            cp build/littlefs_data/config.example.json build/littlefs_data/config.json
           fi
+          rm -f build/littlefs_data/config.example.json build/littlefs_data/telegram.html build/littlefs_data/telegram.json
           # 2MB spiffs partition in partitions.csv = 0x200000 = 2097152 bytes
-          mklittlefs -c firmware/main_node/data -p 256 -b 4096 -s 2097152 build/littlefs.bin
-          rm -f firmware/main_node/data/config.json
+          mklittlefs -c build/littlefs_data -p 256 -b 4096 -s 2097152 build/littlefs.bin
 
       - name: Update version.json & Commit Binaries to GitHub
         run: |

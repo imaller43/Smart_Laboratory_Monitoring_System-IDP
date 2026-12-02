@@ -10,8 +10,8 @@ Laboratories containing chemicals, specialized equipment, and hazardous material
 *   **Real-Time Environmental Monitoring:** Continuous tracking of Temperature, Humidity, Barometric Pressure, and Air Quality (TVOC/eCO2).
 *   **Sensor Fault Tolerance (Sensor Fusion):** Cross-references multiple sensors using hardcoded logic to distinguish between a real fire, a chemical leak, or a broken/short-circuited sensor, preventing false alarms.
 *   **Absolute Fail-Safe Architecture:** Uses unbreakable C++ "Hardcoded Rules" on the edge to guarantee immediate alarm triggering in emergencies, regardless of network status.
-*   **Captive Web Portal (LittleFS):** Zero hardcoded credentials. Wi-Fi and MQTT configurations are updated via a local ESP32 Access Point webpage and stored persistently in Flash memory.
-*   **Remote Alerting with Radio Fallback:** Instant push notifications sent to administrators via Telegram Bot API, with a LoRa radio fallback to guarantee delivery during Wi-Fi outages.
+*   **Captive Web Portal (LittleFS):** Zero hardcoded Wi-Fi/MQTT secrets in source code. A streamlined 3-tab embedded Admin Portal (`Dashboard` with live sensor/health cards, unified `IoT & Alerts` with hardcoded Azure broker endpoint and always-on Node-RED alert settings, and `System Update`) stores local config persistently in Flash memory.
+*   **Centralized Fleet Telegram Hub with Radio Fallback:** One single Telegram Bot hosted on Node-RED manages all hazard alerts, boot-up IP notifications, online/offline LWT status, OTA progress, and multi-board commands (`/nodes`, `/status`, `/sensors`, `/health`, `/ota`) over MQTT (`esp32_fleet`), freeing ESP32 nodes from on-chip Telegram TLS overhead while a 433 MHz LoRa radio fallback guarantees delivery during primary Wi-Fi outages.
 
 ---
 
@@ -77,9 +77,9 @@ The system relies on "Sensor Fusion" (combining data from multiple sensors) to m
 
 This system utilizes a highly scalable, decoupled microservices approach:
 
-1.  **Ingestion (Edge):** The Main ESP32 reads sensors and publishes data to a Mosquitto MQTT Broker hosted on a cloud Virtual Machine.
-2.  **Multistage Radio Fallback:** If the local Wi-Fi drops, the Main ESP32 broadcasts emergency payloads via a LoRa module to a Secondary Gateway ESP32 located on a different network, which then publishes the payload to the cloud MQTT broker.
-3.  **Middleware & Logic (Node-RED):** Node-RED runs on the VM, subscribes to the MQTT topics, processes the ML/Anomaly logic, triggers Telegram alerts, and formats the data.
+1.  **Ingestion (Edge):** The Main ESP32 (`ESP32-S3-N16R8`) reads sensors and publishes telemetry, boot-up LAN IP (`<node>/boot`), online/LWT status (`<node>/online`), health, OTA status, and periodic/test alerts over WSS MQTT (`wss://lab-mqtt.ikmaliman.my/mqtt`) using the shared low-privilege `esp32_fleet` account on the Azure Mosquitto broker.
+2.  **Multistage Radio Fallback:** If the primary lab Wi-Fi drops, the Main ESP32 broadcasts emergency payloads via 433 MHz LoRa SX1278 to the Secondary Gateway (`Seeed Studio XIAO ESP32C3`) located on a separate network, which publishes the payload to the same Azure Mosquitto broker.
+3.  **Middleware, Fleet Telegram Hub & Logic (Node-RED):** Node-RED runs on the Azure VM, subscribes to wildcard fleet MQTT topics (`+/telemetry`, `+/boot`, `+/online`, `+/health`, `+/ota/status`, `+/alert`), hosts the **single centralized Telegram Bot** for all connected boards (sending RBE hazard/recovery alerts, boot-up IP notices, offline LWT warnings, OTA updates, and answering `/nodes`, `/status`, `/sensors`, `/health`, `/ota` commands), broadcasts retained `nodered/telegram/status` back to every ESP32 GUI, and pushes browser notifications via FCM.
 4.  **Storage Layer:** Node-RED writes the processed historical data to a time-series database (e.g., **InfluxDB** or **MySQL**) residing on the VM.
 5.  **API Layer:** Node-RED exposes custom HTTP REST API endpoints (`/api/data`) to securely serve database queries.
 6.  **Presentation (Frontend):** A responsive, custom dashboard built with a modern web framework (React/Vue) and hosted separately on **Netlify**. The Netlify frontend makes API calls to Node-RED to visualize the data.
@@ -90,13 +90,13 @@ This system utilizes a highly scalable, decoupled microservices approach:
 
 1.  **Hardware & Embedded Engineer:** 
     *   Wiring the I2C bus, power management, physical casing, and the LoRa radio module.
-    *   Programming the ESP32 (C++), implementing the LittleFS/WiFiManager Captive Portal, and reading digital sensors.
+    *   Programming the Main Node (`ESP32-S3-N16R8`) and Gateway Node (`Seeed Studio XIAO ESP32C3`) in C++, implementing the 3-tab LittleFS Admin Portal (`Dashboard` with Main Node live sensor cards, merged `IoT & Alerts`, `System Update`), and publishing fleet MQTT topics (`esp32_fleet`).
 2.  **Control Logic Developer:** 
     *   Designing the Sensor Fusion logic matrix.
     *   Writing the hardcoded C++ fallback rules (States 0 through 4) to ensure the ESP32 processes edge emergencies instantly.
 3.  **Cloud Backend Engineer:** 
-    *   Deploying the Linux VM, Dockerizing EMQX MQTT, Node-RED, and the Database.
-    *   Writing Node-RED flows to route data, format Telegram alerts, and build the REST API endpoints.
+    *   Deploying the Azure Linux VM (`Standard_B2ats_v2`), Dockerizing Mosquitto (`esp32_fleet` ACL), Node-RED, InfluxDB v2, and Cloudflare Tunnel.
+    *   Writing Node-RED flows for telemetry routing, InfluxDB writes, REST/WebSocket APIs, FCM push, and the **Centralized Fleet Telegram Hub** (single bot managing multi-board alerts, boot-up IP notices, LWT offline warnings, OTA status, `nodered/telegram/status`, and interactive fleet commands — see `backend/README.md`).
 4.  **Frontend/UI Developer:** 
     *   Designing the interactive web dashboard (React/Vue or Any other frameworks).
     *   Deploying the dashboard to Netlify and connecting it to the Node-RED API.

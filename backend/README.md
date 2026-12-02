@@ -19,7 +19,7 @@ backend/
 ├── nodered/
 │   ├── Dockerfile           # Node-RED 4.0 + InfluxDB v2, Telegram & firebase-admin (FCM)
 │   ├── settings.js          # /admin isolation, adminAuth, dynamic CORS, FCM helper
-│   └── flows.json           # 3-tab flow: Telemetry/Alerts, REST API, State Simulator
+│   └── flows.json           # 4-tab flow: Telemetry/Alerts, REST API, Simulator, Fleet Telegram Hub
 ├── scripts/
 │   ├── init-secrets.sh      # Generates gitignored Mosquitto passwd & Node-RED creds from .env
 │   └── backup.sh            # Exports InfluxDB v2 bucket + configs into backups/
@@ -49,7 +49,7 @@ docker compose ps
 
 | Subdomain | Target | Access Control |
 | :--- | :--- | :--- |
-| `wss://lab-mqtt.ikmaliman.my/mqtt` | `mosquitto:8083` | Mosquitto Username/Password + Topic ACL (ESP32 Main & Gateway) |
+| `wss://lab-mqtt.ikmaliman.my/mqtt` | `mosquitto:8083` | Mosquitto Username/Password (`esp32_fleet`) + Least-Privilege Topic ACL |
 | `https://lab-api.ikmaliman.my/api/*` | `nodered:1880` | Dynamic CORS (`CORS_ORIGIN` in `.env`) for Netlify Frontend |
 | `wss://lab-api.ikmaliman.my/ws/telemetry` | `nodered:1880` | Real-time 1 Hz live telemetry WebSocket for Netlify Frontend |
 | `https://lab-nodered.ikmaliman.my/admin` | `nodered:1880` | Cloudflare Zero Trust Access (OTP) + Node-RED `adminAuth` |
@@ -90,3 +90,84 @@ Base URL: **`https://lab-api.ikmaliman.my`**
   "received_at": "2026-11-27T08:55:00.000Z"
 }
 ```
+
+---
+
+## Centralized Fleet Telegram Hub & MQTT Topic Contract
+
+All Telegram messaging (hazard alerts, recovery notices, boot-up LAN IP notifications, offline Last-Will alerts, OTA progress, periodic/test reports, and interactive commands) is handled centrally by **one single Telegram Bot on Node-RED** (`node-red-contrib-telegrambot`, pre-installed in `nodered/Dockerfile`).
+
+* **Why centralized on Node-RED:** Eliminates Telegram `409 Conflict` polling collisions across multiple boards, removes duplicate alerts, and frees ~50–70 KB of RAM + TLS overhead on every ESP32 (especially critical on the single-core XIAO ESP32C3). Overhead on Azure `Standard_B2ats_v2` is negligible (~5–15 MB RAM, < 0.5% vCPU).
+* **Scalable Fleet Identity (`esp32_fleet`):** All ESP32 boards authenticate to Mosquitto using one shared, least-privilege fleet account (`esp32_fleet` + `MQTT_ESP32_FLEET_PASS`). Each board identifies itself dynamically via its GUI **`Device Name`** (`<node>`, e.g., `lab_main_s3`, `lab_gateway_xiao`, `lab_room2_s3`). Adding new boards requires **zero** Mosquitto password/ACL edits on Azure.
+
+### Fleet MQTT Topic Contract
+
+| Direction | MQTT Topic | Retain | Payload / Purpose |
+| :--- | :--- | :-: | :--- |
+| **Node-RED → All ESPs** | `nodered/telegram/status` | **Yes** | `"connected"` when Node-RED Telegram bot is active, `"not_configured"` if token/chatId missing, or `"offline"` via Node-RED LWT. Drives the live **Telegram Bot Connected / Disconnected** indicator on every ESP32 GUI. |
+| **ESP → Node-RED** | `<node>/telemetry` | No | Sensor telemetry JSON (`node`, `state`, `temp`, `humidity`, `pressure`, `tvoc`, `eco2`, `flame`, `presence`, `distance_cm`, `uptime_s`, plus optional `via: "lora_gateway"` & `lora_rssi`). Triggers RBE hazard/recovery Telegram + FCM alerts, InfluxDB writes, and WebSocket push. |
+| **ESP → Node-RED** | `<node>/boot` | **Yes** | Published immediately upon MQTT connect (`{"node":"lab_main_s3","board":"ESP32-S3-N16R8","ip":"192.168.1.50","ssid":"LabWiFi","rssi":-58,"fw":1.4,"fs":1.3,"lora_ready":true}`). Node-RED caches boot info and sends a Telegram **Node Online + LAN IP** notification. |
+| **ESP → Node-RED** | `<node>/online` | **Yes** | `"online"` published on connect; MQTT **Last Will & Testament (LWT)** automatically publishes `"offline"` if a board loses power or network. Node-RED tracks live fleet status and sends an offline Telegram warning. |
+| **ESP → Node-RED** | `<node>/health` | No | Live health JSON (`{"node":"...","ip":"...","chip_temp":41.2,"free_heap_kb":185,"free_psram_kb":8120,"rssi":-60,"cpu_mhz":240,"uptime_s":3600,"fw":1.4,"fs":1.3,"lora_ready":true,"lora_rx_count":12,"lora_rssi":-72}`) published in reply to `<node>/cmd`. |
+| **ESP → Node-RED** | `<node>/ota/status` | No | Live Remote GitHub OTA progress/result JSON (`{"node":"...","status":"checking|up_to_date|downloading|success|failed|blocked","message":"..."}`). Node-RED forwards OTA status updates to Telegram. |
+| **ESP → Node-RED** | `<node>/alert` | No | GUI **Send Test Message** or per-node **`Alert Every`** periodic report (`{"node":"...","type":"test|periodic","message":"..."}`). Always forwarded to Telegram by Node-RED. |
+| **Node-RED → ESP** | `<node>/cmd` | No | Fleet commands dispatched from Telegram or REST API (`{"cmd":"health"}`, `{"cmd":"ota"}`, `{"cmd":"reboot"}`). *(Legacy `esp32/ota_trigger` and `esp32/gateway_ota_trigger` remain supported during transition.)* |
+
+### Unified Node-RED Telegram Bot Commands (1 Bot for Entire Fleet)
+
+All incoming commands must verify `msg.payload.chatId == TELEGRAM_CHAT_ID` before executing:
+
+| Command | Node-RED Behavior |
+| :--- | :--- |
+| `/nodes` | Lists all known boards from the boot/online registry with `online`/`offline` status, last-known LAN IP, board type, and FW/FS versions. |
+| `/status [node]` | Returns current safety state (0–4), actuator / LoRa RX status, and LAN IP from Node-RED's cache (defaults to `lab_main_s3` or shows fleet summary). |
+| `/sensors [node]` | Returns latest cached Temperature, Humidity, Pressure, TVOC, eCO2, IR Flame, and Radar Presence/Distance. |
+| `/health [node]` | Publishes `{"cmd":"health"}` to `<node>/cmd` (or all online nodes) and relays live `<node>/health` JSON responses to Telegram. |
+| `/ota <node>` | Publishes `{"cmd":"ota"}` to `<node>/cmd` (enforcing `STATE_NORMAL` safety interlock on Main Node) and streams `<node>/ota/status` replies back to Telegram. |
+| `/help` | Displays the fleet command reference. |
+
+### Mosquitto Least-Privilege Fleet ACL (`mosquitto/acl.conf`)
+
+```text
+# 1. Node-RED backend service: full pub/sub access
+user nodered_backend
+topic readwrite #
+
+# 2. Scalable ESP32 Fleet account (Main Node, Gateway Node, and future boards)
+user esp32_fleet
+topic write +/telemetry
+topic write +/boot
+topic write +/online
+topic write +/health
+topic write +/ota/status
+topic write +/alert
+topic read +/cmd
+topic read nodered/telegram/status
+topic read esp32/ota_trigger
+topic read esp32/gateway_ota_trigger
+```
+
+---
+
+## Backend Agent Implementation Checklist (Fleet Telegram Upgrade)
+
+When implementing the Centralized Fleet Telegram Hub on the backend, complete these items in order:
+
+1. **`backend/nodered/flows.json`:**
+   * Configure the Mosquitto broker node (`cfg_mqtt_broker`) with a Last Will on `nodered/telegram/status` (`"offline"`, retained) and publish retained `"connected"` (or `"not_configured"` if `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` are empty) on startup.
+   * Add a **Fleet Telegram Bot & Device Registry** tab using `node-red-contrib-telegrambot` (authorized strictly against `TELEGRAM_CHAT_ID`):
+     * Subscribe to `+/boot`, `+/online`, `+/health`, `+/ota/status`, and `+/alert`.
+     * Maintain `global.get('fleetNodes')` mapping each `<node>` to `{ board, ip, ssid, rssi, fw, fs, lora_ready, online, last_seen }`.
+     * Forward boot-up LAN IP notifications, offline LWT alerts, OTA progress/results, and GUI test/periodic alerts to Telegram.
+     * Implement `/nodes`, `/status [node]`, `/sensors [node]`, `/health [node]`, `/ota <node>`, and `/help` handlers (publishing `{"cmd": ...}` to `<node>/cmd`).
+2. **`backend/mosquitto/acl.conf`:** Replace `lab_main_s3` / `lab_gateway_mini` rules with the `esp32_fleet` ACL block above.
+3. **`backend/.env.example`, `backend/scripts/init-secrets.sh`, & `backend/SETUP_AZURE.md`:**
+   * Replace `MQTT_ESP32_MAIN_*` / `MQTT_ESP32_GATEWAY_*` with `MQTT_ESP32_FLEET_USER=esp32_fleet` and `MQTT_ESP32_FLEET_PASS`.
+   * Update `init-secrets.sh` to generate the `esp32_fleet` entry in `mosquitto/passwd` and seed the Telegram bot credential if needed.
+   * Document the live Telegram Fleet Bot commands in `SETUP_AZURE.md`.
+4. **Azure VM Rollout (Once Backend PR Is Merged):**
+   ```bash
+   cd ~/IDP-Research && git pull origin main
+   cd backend && nano .env   # Add MQTT_ESP32_FLEET_USER=esp32_fleet, MQTT_ESP32_FLEET_PASS, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+   bash scripts/init-secrets.sh --force && docker compose restart mosquitto nodered
+   ```

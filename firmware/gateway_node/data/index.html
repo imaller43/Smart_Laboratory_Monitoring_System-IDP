@@ -21,8 +21,7 @@
     <a href="/" class="topnav-brand">Smart Laboratory Monitoring System</a>
     <div class="topnav-links">
       <a href="/" class="nav-link active">Dashboard</a>
-      <a href="/iot" class="nav-link">IoT Configuration</a>
-      <a href="/telegram" class="nav-link">Telegram</a>
+      <a href="/iot" class="nav-link">IoT &amp; Alerts</a>
       <a href="/update" class="nav-link">System Update</a>
     </div>
     <div class="topnav-right">
@@ -50,117 +49,115 @@
       <span id="systemStateBadge" class="state-normal">Last Main State: NORMAL</span>
     </div>
 
-    <!-- Dashboard Body -->
-    <div class="dash-body">
+    <!-- Row 1 (Top, Side-by-Side): Wi-Fi Credentials | Authentication Process -->
+    <div class="dash-top-grid">
 
-      <!-- Left Panel: Wi-Fi Credentials & Authentication Process -->
-      <div class="left-config-panel">
-
-        <!-- 1. Wi-Fi Credentials Section -->
-        <div class="dash-card">
-          <div class="dash-card-header">
-            <h3 class="dash-card-title">Wi-Fi Credentials</h3>
-            <span class="mqtt-conn-badge" id="wifiConnBadge">&#9679; Checking...</span>
-          </div>
-
-          <form id="wifiForm" onsubmit="saveWifi(event)">
-            <div class="dash-form-row">
-              <label for="wifiSsid">Wi-Fi SSID</label>
-              <input type="text" id="wifiSsid" placeholder="Enter Wi-Fi network name" required spellcheck="false" autocomplete="off">
-            </div>
-            <div class="dash-form-row" id="scanRow" style="display:none;">
-              <label for="wifiScanSelect">Nearby Networks</label>
-              <select id="wifiScanSelect" onchange="if(this.value) document.getElementById('wifiSsid').value = this.value;">
-                <option value="">-- Select scanned SSID --</option>
-              </select>
-            </div>
-            <div class="dash-form-row">
-              <label for="wifiPass">Wi-Fi Password</label>
-              <input type="password" id="wifiPass" placeholder="Enter Wi-Fi password (blank = open/keep)" spellcheck="false" autocomplete="new-password">
-            </div>
-            <div class="dash-btn-row">
-              <button type="submit" class="btn-save-formula">Save &amp; Connect Wi-Fi</button>
-              <button type="button" class="btn-calc" id="btnScanWifi" onclick="scanWifiNetworks()">Scan Wi-Fi</button>
-              <span class="form-status-msg" id="wifiMsg"></span>
-            </div>
-          </form>
+      <!-- Left Card: Wi-Fi Credentials -->
+      <div class="dash-card">
+        <div class="dash-card-header">
+          <h3 class="dash-card-title">Wi-Fi Credentials</h3>
+          <span class="mqtt-conn-badge" id="wifiConnBadge">&#9679; Checking...</span>
         </div>
 
-        <!-- 2. Authentication Process Section -->
-        <div class="dash-card">
-          <div class="dash-card-header">
-            <h3 class="dash-card-title">Authentication Process</h3>
-            <span class="mqtt-conn-badge connected" id="authUserBadge">User: admin</span>
+        <form id="wifiForm" onsubmit="saveWifi(event)" style="display:flex;flex-direction:column;flex:1;">
+          <div class="dash-form-row">
+            <label for="wifiSsid">Wi-Fi SSID</label>
+            <input type="text" id="wifiSsid" placeholder="Enter Wi-Fi network name" required spellcheck="false" autocomplete="off">
           </div>
-
-          <form id="authForm" onsubmit="saveAuth(event)">
-            <div class="dash-form-row">
-              <label for="authUsername">New Username</label>
-              <input type="text" id="authUsername" placeholder="e.g. admin" required spellcheck="false" autocomplete="username">
-            </div>
-            <div class="dash-form-row">
-              <label for="authCurPass">Current Password</label>
-              <input type="password" id="authCurPass" placeholder="Verify current password" required autocomplete="current-password">
-            </div>
-            <div class="dash-form-row">
-              <label for="authNewPass">New Password</label>
-              <input type="password" id="authNewPass" placeholder="Enter new password" required autocomplete="new-password">
-            </div>
-            <div class="dash-form-row">
-              <label for="authConfirmPass">Confirm Password</label>
-              <input type="password" id="authConfirmPass" placeholder="Re-enter new password" required autocomplete="new-password">
-            </div>
-            <div class="dash-btn-row">
-              <button type="submit" class="btn-save-formula">Update Credentials</button>
-              <span class="form-status-msg" id="authMsg"></span>
-            </div>
-          </form>
-        </div>
-
+          <div class="dash-form-row" id="scanRow" style="display:none;">
+            <label for="wifiScanSelect">Nearby Networks</label>
+            <select id="wifiScanSelect" onchange="if(this.value) document.getElementById('wifiSsid').value = this.value;">
+              <option value="">-- Select scanned SSID --</option>
+            </select>
+          </div>
+          <div class="dash-form-row">
+            <label for="wifiPass">Wi-Fi Password</label>
+            <input type="password" id="wifiPass" placeholder="Password (blank = open/keep)" spellcheck="false" autocomplete="new-password">
+          </div>
+          <div class="dash-btn-row">
+            <button type="submit" class="btn-save-formula">Save &amp; Connect Wi-Fi</button>
+            <button type="button" class="btn-calc" id="btnScanWifi" onclick="scanWifiNetworks()">Scan Wi-Fi</button>
+            <span class="form-status-msg" id="wifiMsg"></span>
+          </div>
+        </form>
       </div>
 
-      <!-- Right Panel: XIAO ESP32C3 Health + LoRa Receiver Metrics -->
-      <div class="health-panel">
-        <div class="panel-section-label">XIAO ESP32C3 Health &amp; LoRa Receiver</div>
-        <div class="metrics-grid">
-          <div class="metric-card">
-            <span class="mc-label">Internal Temp</span>
-            <span class="mc-value" id="hpTemp">--</span>
-            <span class="mc-sub">Chip temperature</span>
-          </div>
-          <div class="metric-card">
-            <span class="mc-label">Free Heap</span>
-            <span class="mc-value" id="hpHeap">--</span>
-            <span class="mc-sub">Available RAM</span>
-          </div>
-          <div class="metric-card">
-            <span class="mc-label">WiFi RSSI</span>
-            <span class="mc-value" id="hpRssi">--</span>
-            <span class="mc-sub">Signal strength</span>
-          </div>
-          <div class="metric-card">
-            <span class="mc-label">CPU Freq</span>
-            <span class="mc-value" id="hpCpu">--</span>
-            <span class="mc-sub">Clock speed</span>
-          </div>
-          <div class="metric-card">
-            <span class="mc-label">LoRa Packets RX</span>
-            <span class="mc-value green" id="loraRxCount">0</span>
-            <span class="mc-sub">Forwarded to MQTT</span>
-          </div>
-          <div class="metric-card">
-            <span class="mc-label">Last LoRa RSSI</span>
-            <span class="mc-value" id="loraLastRssi">--</span>
-            <span class="mc-sub">433 MHz RF signal</span>
-          </div>
-          <div class="metric-card" style="grid-column:span 2;">
-            <span class="mc-label">Uptime</span>
-            <span class="mc-value green" id="hpUptime">--</span>
-            <span class="mc-sub">Time since last boot</span>
-          </div>
+      <!-- Right Card: Authentication Process -->
+      <div class="dash-card">
+        <div class="dash-card-header">
+          <h3 class="dash-card-title">Authentication Process</h3>
+          <span class="mqtt-conn-badge connected" id="authUserBadge">User: admin</span>
         </div>
+
+        <form id="authForm" onsubmit="saveAuth(event)" style="display:flex;flex-direction:column;flex:1;">
+          <div class="dash-form-row">
+            <label for="authUsername">New Username</label>
+            <input type="text" id="authUsername" placeholder="e.g. admin" required spellcheck="false" autocomplete="username">
+          </div>
+          <div class="dash-form-row">
+            <label for="authCurPass">Current Password</label>
+            <input type="password" id="authCurPass" placeholder="Verify current password" required autocomplete="current-password">
+          </div>
+          <div class="dash-form-row">
+            <label for="authNewPass">New Password</label>
+            <input type="password" id="authNewPass" placeholder="Enter new password" required autocomplete="new-password">
+          </div>
+          <div class="dash-form-row">
+            <label for="authConfirmPass">Confirm Password</label>
+            <input type="password" id="authConfirmPass" placeholder="Re-enter new password" required autocomplete="new-password">
+          </div>
+          <div class="dash-btn-row">
+            <button type="submit" class="btn-save-formula">Update Credentials</button>
+            <span class="form-status-msg" id="authMsg"></span>
+          </div>
+        </form>
       </div>
 
+    </div>
+
+    <!-- Row 2 (Middle, Full-Width Horizontal Row): XIAO ESP32C3 Health & LoRa Receiver -->
+    <div class="dash-section-card">
+      <div class="dash-card-header">
+        <h3 class="dash-card-title">XIAO ESP32C3 Health &amp; LoRa Receiver</h3>
+        <span class="mc-sub">433 MHz SX1278 Fallback Gateway Diagnostics</span>
+      </div>
+      <div class="health-row-grid">
+        <div class="metric-card">
+          <span class="mc-label">Internal Temp</span>
+          <span class="mc-value" id="hpTemp">--</span>
+          <span class="mc-sub">Chip temperature</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">Free Heap</span>
+          <span class="mc-value" id="hpHeap">--</span>
+          <span class="mc-sub">Available RAM</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">WiFi RSSI</span>
+          <span class="mc-value" id="hpRssi">--</span>
+          <span class="mc-sub">Signal strength</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">CPU Freq</span>
+          <span class="mc-value" id="hpCpu">--</span>
+          <span class="mc-sub">Clock speed</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">LoRa Packets RX</span>
+          <span class="mc-value green" id="loraRxCount">0</span>
+          <span class="mc-sub">Forwarded to MQTT</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">Last LoRa RSSI</span>
+          <span class="mc-value" id="loraLastRssi">--</span>
+          <span class="mc-sub">433 MHz RF signal</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">Uptime</span>
+          <span class="mc-value green" id="hpUptime">--</span>
+          <span class="mc-sub">Since last boot</span>
+        </div>
+      </div>
     </div>
 
     <div class="site-footer">&copy; Smart Laboratory Monitoring System. All rights reserved.</div>
@@ -189,13 +186,36 @@
     setInterval(updateClock, 1000);
     updateClock();
 
+    let failCount = 0;
+    let isOffline = false;
     let initialLoaded = false;
+
+    const fetchTimeout = (url, ms) => {
+      const controller = new AbortController();
+      const promise = fetch(url, { signal: controller.signal });
+      const timeout = setTimeout(() => controller.abort(), ms);
+      return promise.finally(() => clearTimeout(timeout));
+    };
+
+    function showOfflineOverlay() {
+      if (document.getElementById('offlineOverlay')) return;
+      const div = document.createElement('div');
+      div.id = 'offlineOverlay';
+      div.innerHTML = '<div style="position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.85);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-family:sans-serif;text-align:center;">' +
+        '<h2 style="margin-bottom:10px;color:#ef4444;">Connection Lost</h2>' +
+        '<p style="color:#aaa;">XIAO ESP32C3 Gateway is offline or rebooting...</p>' +
+        '<p style="color:#aaa;font-size:12px;">The page will automatically reload once it reconnects.</p>' +
+        '<div style="margin-top:25px;border:4px solid #333;border-top:4px solid #3b82f6;border-radius:50%;width:40px;height:40px;animation:spin 1s linear infinite;"></div>' +
+        '<style>@keyframes spin{0%{transform:rotate(0deg);}100%{transform:rotate(360deg);}}</style></div>';
+      document.body.appendChild(div);
+    }
 
     async function fetchStatus() {
       try {
-        const res = await fetch('/status');
-        if (res.redirected) { window.location.reload(); return; }
+        const res = await fetchTimeout('/status', 2500);
+        if (isOffline || res.redirected) { window.location.reload(); return; }
         const d = await res.json();
+        failCount = 0;
 
         document.getElementById('ipAddr').textContent = d.ip || '?';
         document.getElementById('networkType').textContent = d.network || 'WiFi';
@@ -226,12 +246,18 @@
             document.getElementById('authUsername').value = d.currentUser;
           }
         }
-      } catch (e) { console.error(e); }
+      } catch (e) {
+        failCount++;
+        if (failCount > 5 && !isOffline) {
+          isOffline = true;
+          showOfflineOverlay();
+        }
+      }
     }
 
     async function fetchHealth() {
       try {
-        const res = await fetch('/getHealth');
+        const res = await fetchTimeout('/getHealth', 2500);
         if (res.redirected) { window.location.reload(); return; }
         const h = await res.json();
         const t = document.getElementById('hpTemp');
@@ -353,10 +379,14 @@
       }
     }
 
-    setInterval(() => { if (document.visibilityState !== 'hidden') fetchStatus(); }, 1500);
-    setInterval(() => { if (document.visibilityState !== 'hidden') fetchHealth(); }, 2000);
-    fetchStatus();
-    fetchHealth();
+    let _fetchingStatus = false, _fetchingHealth = false;
+    async function fetchStatusGuarded() { if (_fetchingStatus) return; _fetchingStatus = true; try { await fetchStatus(); } finally { _fetchingStatus = false; } }
+    async function fetchHealthGuarded() { if (_fetchingHealth) return; _fetchingHealth = true; try { await fetchHealth(); } finally { _fetchingHealth = false; } }
+
+    setInterval(() => { if (document.visibilityState !== 'hidden') fetchStatusGuarded(); }, 1500);
+    setInterval(() => { if (document.visibilityState !== 'hidden') fetchHealthGuarded(); }, 2000);
+    fetchStatusGuarded();
+    fetchHealthGuarded();
   </script>
 </body>
 

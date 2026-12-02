@@ -1,0 +1,54 @@
+[
+    {
+        "id": "85bfb308f4aa3586",
+        "type": "mqtt in",
+        "z": "249fe371f56ce5a2",
+        "name": "Listen: Auto-Update Process",
+        "topic": "esp32/+/ota/status",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "f7c9eba65970f8fc",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 220,
+        "y": 980,
+        "wires": [
+            [
+                "62c7b4eb1c4054f6"
+            ]
+        ]
+    },
+    {
+        "id": "f7c9eba65970f8fc",
+        "type": "mqtt-broker",
+        "name": "EMQX Broker",
+        "broker": "127.0.0.1",
+        "port": 1883,
+        "clientid": "Node-RED_Middleware",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": 4,
+        "keepalive": 60,
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthRetain": "false",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closeRetain": "false",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willRetain": "false",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    }
+]

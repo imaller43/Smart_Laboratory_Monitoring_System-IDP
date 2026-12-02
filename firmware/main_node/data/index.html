@@ -21,8 +21,7 @@
     <a href="/" class="topnav-brand">Smart Laboratory Monitoring System</a>
     <div class="topnav-links">
       <a href="/" class="nav-link active">Dashboard</a>
-      <a href="/iot" class="nav-link">IoT Configuration</a>
-      <a href="/telegram" class="nav-link">Telegram</a>
+      <a href="/iot" class="nav-link">IoT &amp; Alerts</a>
       <a href="/update" class="nav-link">System Update</a>
     </div>
     <div class="topnav-right">
@@ -49,107 +48,165 @@
       <span id="systemStateBadge" class="state-normal">State: NORMAL</span>
     </div>
 
-    <!-- Dashboard Body: Left = Wi-Fi Credentials + Authentication | Right = ESP32 Health -->
-    <div class="dash-body">
+    <!-- Row 1 (Top, Side-by-Side): Wi-Fi Credentials | Authentication Process -->
+    <div class="dash-top-grid">
 
-      <!-- Left Panel: Wi-Fi Credentials & Authentication Process -->
-      <div class="left-config-panel">
-
-        <!-- 1. Wi-Fi Credentials Section -->
-        <div class="dash-card">
-          <div class="dash-card-header">
-            <h3 class="dash-card-title">Wi-Fi Credentials</h3>
-            <span class="mqtt-conn-badge" id="wifiConnBadge">&#9679; Checking...</span>
-          </div>
-
-          <form id="wifiForm" onsubmit="saveWifi(event)">
-            <div class="dash-form-row">
-              <label for="wifiSsid">Wi-Fi SSID</label>
-              <input type="text" id="wifiSsid" placeholder="Enter Wi-Fi network name" required spellcheck="false" autocomplete="off">
-            </div>
-            <div class="dash-form-row" id="scanRow" style="display:none;">
-              <label for="wifiScanSelect">Nearby Networks</label>
-              <select id="wifiScanSelect" onchange="if(this.value) document.getElementById('wifiSsid').value = this.value;">
-                <option value="">-- Select scanned SSID --</option>
-              </select>
-            </div>
-            <div class="dash-form-row">
-              <label for="wifiPass">Wi-Fi Password</label>
-              <input type="password" id="wifiPass" placeholder="Enter Wi-Fi password (blank = open/keep)" spellcheck="false" autocomplete="new-password">
-            </div>
-            <div class="dash-btn-row">
-              <button type="submit" class="btn-save-formula">Save &amp; Connect Wi-Fi</button>
-              <button type="button" class="btn-calc" id="btnScanWifi" onclick="scanWifiNetworks()">Scan Wi-Fi</button>
-              <span class="form-status-msg" id="wifiMsg"></span>
-            </div>
-          </form>
+      <!-- Left Card: Wi-Fi Credentials -->
+      <div class="dash-card">
+        <div class="dash-card-header">
+          <h3 class="dash-card-title">Wi-Fi Credentials</h3>
+          <span class="mqtt-conn-badge" id="wifiConnBadge">&#9679; Checking...</span>
         </div>
 
-        <!-- 2. Authentication Process Section -->
-        <div class="dash-card">
-          <div class="dash-card-header">
-            <h3 class="dash-card-title">Authentication Process</h3>
-            <span class="mqtt-conn-badge connected" id="authUserBadge">User: admin</span>
+        <form id="wifiForm" onsubmit="saveWifi(event)" style="display:flex;flex-direction:column;flex:1;">
+          <div class="dash-form-row">
+            <label for="wifiSsid">Wi-Fi SSID</label>
+            <input type="text" id="wifiSsid" placeholder="Enter Wi-Fi network name" required spellcheck="false" autocomplete="off">
           </div>
-
-          <form id="authForm" onsubmit="saveAuth(event)">
-            <div class="dash-form-row">
-              <label for="authUsername">New Username</label>
-              <input type="text" id="authUsername" placeholder="e.g. admin" required spellcheck="false" autocomplete="username">
-            </div>
-            <div class="dash-form-row">
-              <label for="authCurPass">Current Password</label>
-              <input type="password" id="authCurPass" placeholder="Verify current password" required autocomplete="current-password">
-            </div>
-            <div class="dash-form-row">
-              <label for="authNewPass">New Password</label>
-              <input type="password" id="authNewPass" placeholder="Enter new password" required autocomplete="new-password">
-            </div>
-            <div class="dash-form-row">
-              <label for="authConfirmPass">Confirm Password</label>
-              <input type="password" id="authConfirmPass" placeholder="Re-enter new password" required autocomplete="new-password">
-            </div>
-            <div class="dash-btn-row">
-              <button type="submit" class="btn-save-formula">Update Credentials</button>
-              <span class="form-status-msg" id="authMsg"></span>
-            </div>
-          </form>
-        </div>
-
+          <div class="dash-form-row" id="scanRow" style="display:none;">
+            <label for="wifiScanSelect">Nearby Networks</label>
+            <select id="wifiScanSelect" onchange="if(this.value) document.getElementById('wifiSsid').value = this.value;">
+              <option value="">-- Select scanned SSID --</option>
+            </select>
+          </div>
+          <div class="dash-form-row">
+            <label for="wifiPass">Wi-Fi Password</label>
+            <input type="password" id="wifiPass" placeholder="Password (blank = open/keep)" spellcheck="false" autocomplete="new-password">
+          </div>
+          <div class="dash-btn-row">
+            <button type="submit" class="btn-save-formula">Save &amp; Connect Wi-Fi</button>
+            <button type="button" class="btn-calc" id="btnScanWifi" onclick="scanWifiNetworks()">Scan Wi-Fi</button>
+            <span class="form-status-msg" id="wifiMsg"></span>
+          </div>
+        </form>
       </div>
 
-      <!-- Right Panel: ESP32 Health -->
-      <div class="health-panel">
-        <div class="panel-section-label">ESP32 Health</div>
-        <div class="metrics-grid">
-          <div class="metric-card">
-            <span class="mc-label">Internal Temp</span>
-            <span class="mc-value" id="hpTemp">--</span>
-            <span class="mc-sub">Chip temperature</span>
+      <!-- Right Card: Authentication Process -->
+      <div class="dash-card">
+        <div class="dash-card-header">
+          <h3 class="dash-card-title">Authentication Process</h3>
+          <span class="mqtt-conn-badge connected" id="authUserBadge">User: admin</span>
+        </div>
+
+        <form id="authForm" onsubmit="saveAuth(event)" style="display:flex;flex-direction:column;flex:1;">
+          <div class="dash-form-row">
+            <label for="authUsername">New Username</label>
+            <input type="text" id="authUsername" placeholder="e.g. admin" required spellcheck="false" autocomplete="username">
           </div>
-          <div class="metric-card">
-            <span class="mc-label">Free Heap</span>
-            <span class="mc-value" id="hpHeap">--</span>
-            <span class="mc-sub">Available RAM</span>
+          <div class="dash-form-row">
+            <label for="authCurPass">Current Password</label>
+            <input type="password" id="authCurPass" placeholder="Verify current password" required autocomplete="current-password">
           </div>
-          <div class="metric-card">
-            <span class="mc-label">WiFi RSSI</span>
-            <span class="mc-value" id="hpRssi">--</span>
-            <span class="mc-sub">Signal strength</span>
+          <div class="dash-form-row">
+            <label for="authNewPass">New Password</label>
+            <input type="password" id="authNewPass" placeholder="Enter new password" required autocomplete="new-password">
           </div>
-          <div class="metric-card">
-            <span class="mc-label">CPU Freq</span>
-            <span class="mc-value" id="hpCpu">--</span>
-            <span class="mc-sub">Clock speed</span>
+          <div class="dash-form-row">
+            <label for="authConfirmPass">Confirm Password</label>
+            <input type="password" id="authConfirmPass" placeholder="Re-enter new password" required autocomplete="new-password">
           </div>
-          <div class="metric-card" style="grid-column:span 2;">
-            <span class="mc-label">Uptime</span>
-            <span class="mc-value green" id="hpUptime">--</span>
-            <span class="mc-sub">Time since last boot</span>
+          <div class="dash-btn-row">
+            <button type="submit" class="btn-save-formula">Update Credentials</button>
+            <span class="form-status-msg" id="authMsg"></span>
           </div>
+        </form>
+      </div>
+
+    </div>
+
+    <!-- Row 2 (Middle, Full-Width Horizontal Row): ESP32 Health -->
+    <div class="dash-section-card">
+      <div class="dash-card-header">
+        <h3 class="dash-card-title">ESP32 Health</h3>
+        <span class="mc-sub">ESP32-S3-N16R8 System Diagnostics</span>
+      </div>
+      <div class="health-row-grid">
+        <div class="metric-card">
+          <span class="mc-label">Internal Temp</span>
+          <span class="mc-value" id="hpTemp">--</span>
+          <span class="mc-sub">Chip temperature</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">Free Heap</span>
+          <span class="mc-value" id="hpHeap">--</span>
+          <span class="mc-sub">Available RAM</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">WiFi RSSI</span>
+          <span class="mc-value" id="hpRssi">--</span>
+          <span class="mc-sub">Signal strength</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">CPU Freq</span>
+          <span class="mc-value" id="hpCpu">--</span>
+          <span class="mc-sub">Clock speed</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">Uptime</span>
+          <span class="mc-value green" id="hpUptime">--</span>
+          <span class="mc-sub">Since last boot</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Row 3 (Bottom, Full-Width Directly Under Health): Live Sensor Readings & Actuators -->
+    <div class="dash-section-card">
+      <div class="dash-card-header">
+        <h3 class="dash-card-title">Live Sensor Readings &amp; Actuators</h3>
+        <span class="mqtt-conn-badge connected" id="sensorLiveBadge">&#9679; Live 1.5s</span>
+      </div>
+
+      <div class="sensor-row-grid">
+        <div class="metric-card">
+          <span class="mc-label">Temperature</span>
+          <span class="mc-value" id="snTemp">--</span>
+          <span class="mc-sub" id="snBmeSub1">BME280 Ambient</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">Humidity</span>
+          <span class="mc-value" id="snHum">--</span>
+          <span class="mc-sub" id="snBmeSub2">BME280 Relative</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">Pressure</span>
+          <span class="mc-value" id="snPress">--</span>
+          <span class="mc-sub" id="snBmeSub3">BME280 Barometric</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">TVOC</span>
+          <span class="mc-value" id="snTvoc">--</span>
+          <span class="mc-sub" id="snSgpSub1">SGP30 Air Quality</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">eCO2</span>
+          <span class="mc-value" id="snEco2">--</span>
+          <span class="mc-sub" id="snSgpSub2">SGP30 Equivalent</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">IR Flame</span>
+          <span class="mc-value" id="snFlame">--</span>
+          <span class="mc-sub">Optical Sensor (GPIO 4)</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">Radar Presence</span>
+          <span class="mc-value" id="snPresence">--</span>
+          <span class="mc-sub" id="snRadarSub1">HLK-LD2410C 24GHz</span>
+        </div>
+        <div class="metric-card">
+          <span class="mc-label">Target Distance</span>
+          <span class="mc-value" id="snDist">--</span>
+          <span class="mc-sub" id="snRadarSub2">Radar Range</span>
         </div>
       </div>
 
+      <div class="actuator-bar">
+        <span class="actuator-bar-label">Actuator Outputs</span>
+        <div class="actuator-pills">
+          <span class="actuator-pill" id="actFan"><span class="actuator-dot"></span>Exhaust Fan: OFF</span>
+          <span class="actuator-pill" id="actAtom"><span class="actuator-dot"></span>Sprinkler (Atomizer): OFF</span>
+          <span class="actuator-pill" id="actBuzz"><span class="actuator-dot"></span>Buzzer: OFF</span>
+        </div>
+      </div>
     </div>
 
     <div class="site-footer">&copy; Smart Laboratory Monitoring System. All rights reserved.</div>
@@ -268,6 +325,57 @@
       } catch (e) { console.error(e); }
     }
 
+    async function fetchSensors() {
+      try {
+        const res = await fetchTimeout('/getSensors', 2500);
+        if (res.redirected) { window.location.reload(); return; }
+        const s = await res.json();
+
+        const tempEl = document.getElementById('snTemp');
+        if (typeof s.temp === 'number') {
+          tempEl.textContent = s.temp.toFixed(1) + ' \u00b0C';
+          tempEl.className = 'mc-value ' + (s.temp >= 45 ? 'red' : s.temp >= 32 ? 'amber' : 'green');
+        }
+        document.getElementById('snHum').textContent = typeof s.humidity === 'number' ? s.humidity.toFixed(1) + ' %' : '--';
+        document.getElementById('snPress').textContent = typeof s.pressure === 'number' ? s.pressure.toFixed(1) + ' hPa' : '--';
+        if (s.bmeReady === false) {
+          document.getElementById('snBmeSub1').textContent = 'BME280 (Not Detected)';
+        }
+
+        const tvocEl = document.getElementById('snTvoc');
+        if (typeof s.tvoc === 'number') {
+          tvocEl.textContent = s.tvoc + ' ppb';
+          tvocEl.className = 'mc-value ' + (s.tvoc > 1500 ? 'red' : s.tvoc > 500 ? 'amber' : 'green');
+        }
+        document.getElementById('snEco2').textContent = typeof s.eco2 === 'number' ? s.eco2 + ' ppm' : '--';
+        if (s.sgpReady === false) {
+          document.getElementById('snSgpSub1').textContent = 'SGP30 (Not Detected)';
+        }
+
+        const flEl = document.getElementById('snFlame');
+        flEl.textContent = s.flame ? 'DETECTED' : 'Clear';
+        flEl.className = 'mc-value ' + (s.flame ? 'red' : 'green');
+
+        const prEl = document.getElementById('snPresence');
+        prEl.textContent = s.presence ? 'Detected' : 'None';
+        prEl.className = 'mc-value ' + (s.presence ? 'blue' : '');
+
+        document.getElementById('snDist').textContent = s.presence ? (s.distance_cm + ' cm') : '0 cm';
+
+        const fanEl = document.getElementById('actFan');
+        fanEl.className = 'actuator-pill' + (s.fanOn ? ' on-warn' : '');
+        fanEl.innerHTML = '<span class="actuator-dot"></span>Exhaust Fan: ' + (s.fanOn ? 'ON' : 'OFF');
+
+        const atomEl = document.getElementById('actAtom');
+        atomEl.className = 'actuator-pill' + (s.atomizerOn ? ' on-info' : '');
+        atomEl.innerHTML = '<span class="actuator-dot"></span>Sprinkler (Atomizer): ' + (s.atomizerOn ? 'ON' : 'OFF');
+
+        const buzzEl = document.getElementById('actBuzz');
+        buzzEl.className = 'actuator-pill' + (s.buzzerOn ? ' on-danger' : '');
+        buzzEl.innerHTML = '<span class="actuator-dot"></span>Buzzer: ' + (s.buzzerOn ? 'ON' : 'OFF');
+      } catch (e) { console.error(e); }
+    }
+
     async function scanWifiNetworks() {
       const btn = document.getElementById('btnScanWifi');
       const msg = document.getElementById('wifiMsg');
@@ -367,13 +475,16 @@
       }
     }
 
-    let _fetchingStatus = false, _fetchingHealth = false;
+    let _fetchingStatus = false, _fetchingHealth = false, _fetchingSensors = false;
     async function fetchStatusGuarded() { if (_fetchingStatus) return; _fetchingStatus = true; try { await fetchStatus(); } finally { _fetchingStatus = false; } }
     async function fetchHealthGuarded() { if (_fetchingHealth) return; _fetchingHealth = true; try { await fetchHealth(); } finally { _fetchingHealth = false; } }
+    async function fetchSensorsGuarded() { if (_fetchingSensors) return; _fetchingSensors = true; try { await fetchSensors(); } finally { _fetchingSensors = false; } }
 
     setInterval(() => { if (document.visibilityState !== 'hidden') fetchStatusGuarded(); }, 1500);
+    setInterval(() => { if (document.visibilityState !== 'hidden') fetchSensorsGuarded(); }, 1500);
     setInterval(() => { if (document.visibilityState !== 'hidden') fetchHealthGuarded(); }, 2000);
     fetchStatusGuarded();
+    fetchSensorsGuarded();
     fetchHealthGuarded();
   </script>
 </body>

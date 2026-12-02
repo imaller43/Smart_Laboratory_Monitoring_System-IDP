@@ -34,7 +34,6 @@ jobs:
           arduino-cli lib install "LoRa"
           arduino-cli lib install "ArduinoJson"
           arduino-cli lib install "PubSubClient"
-          arduino-cli lib install "UniversalTelegramBot" --no-deps
           arduino-cli lib install "WebSockets"
 
       - name: Compile XIAO ESP32C3 Gateway Firmware
@@ -59,7 +58,7 @@ jobs:
           if [ ! -f build_gw/littlefs_data/config.json ]; then
             cp build_gw/littlefs_data/config.example.json build_gw/littlefs_data/config.json
           fi
-          rm -f build_gw/littlefs_data/config.example.json
+          rm -f build_gw/littlefs_data/config.example.json build_gw/littlefs_data/telegram.html build_gw/littlefs_data/telegram.json
 
           # Match exact spiffs partition size from installed Espressif min_spiffs.csv (e.g. 0x20000 = 131072 bytes)
           SPIFFS_HEX=$(grep -E '^spiffs,' ~/.arduino15/packages/esp32/hardware/esp32/*/tools/partitions/min_spiffs.csv | head -n1 | awk -F',' '{gsub(/[ \t\r]/,"",$5); print $5}')

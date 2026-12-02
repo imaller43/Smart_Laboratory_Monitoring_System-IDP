@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>IoT Configuration — Smart Laboratory Monitoring System</title>
+  <title>IoT &amp; Alerts — Smart Laboratory Monitoring System</title>
   <link rel="stylesheet" href="/style.css">
   <script>
     (function () {
@@ -21,8 +21,7 @@
     <a href="/" class="topnav-brand">Smart Laboratory Monitoring System</a>
     <div class="topnav-links">
       <a href="/" class="nav-link">Dashboard</a>
-      <a href="/iot" class="nav-link active">IoT Configuration</a>
-      <a href="/telegram" class="nav-link">Telegram</a>
+      <a href="/iot" class="nav-link active">IoT &amp; Alerts</a>
       <a href="/update" class="nav-link">System Update</a>
     </div>
     <div class="topnav-right">
@@ -32,221 +31,198 @@
   </nav>
 
   <div class="container">
-    <h1 style="margin-bottom:14px;">IoT Configuration</h1>
+    <div class="dash-header" style="text-align:center;justify-content:center;">
+      <h1 class="dash-title">IoT &amp; Alerts</h1>
+    </div>
 
-    <form id="mqttForm">
-      <div class="iot-single-wrap">
-        <div class="iot-col-title"></div>
+    <div class="iot-main-wrap">
 
-        <!-- Status banner -->
-        <div class="mqtt-broker-section" style="margin-bottom:14px;">
-          <div class="mqtt-status-row">
-            <span class="mqtt-status-label">Active Broker:</span>
-            <span class="mqtt-status-ip" id="activeHost">--</span>
-            <span id="activeSummary" style="font-weight:normal;color:#888;font-size:12px;font-family:monospace;"></span>
+      <!-- Top Dual Status Indicators -->
+      <div class="dual-status-grid">
+        <div class="status-box">
+          <div class="status-box-top">
+            <span class="status-box-label">MQTT Broker</span>
             <span class="mqtt-conn-badge" id="mqttConnBadge">&#9679; Checking&hellip;</span>
           </div>
+          <span class="status-box-sub" id="brokerEndpointDisp">wss://lab-mqtt.ikmaliman.my/mqtt</span>
         </div>
 
-        <div class="mqtt-broker-section">
-          <h3>MQTT Broker Settings</h3>
-
-          <div class="mqtt-field-row" style="margin-bottom:12px;">
-            <label for="deviceName">Device Name</label>
-            <input type="text" id="deviceName" placeholder="e.g. lab_main_s3" spellcheck="false" autocomplete="off">
+        <div class="status-box">
+          <div class="status-box-top">
+            <span class="status-box-label">Telegram Bot (Node-RED)</span>
+            <span class="mqtt-conn-badge" id="tgConnBadge">&#9679; Checking&hellip;</span>
           </div>
-
-          <div style="margin-bottom:10px;">
-            <div style="font-size:12px;color:var(--text-main);font-weight:600;margin-bottom:7px;">Connection Mode</div>
-            <div class="mqtt-mode-group">
-              <button type="button" class="mqtt-mode-btn" id="btnLocal" onclick="setMode('local')">
-                Local Broker<br><small style="font-weight:400;font-size:11px;">Direct TCP / TLS</small>
-              </button>
-              <button type="button" class="mqtt-mode-btn" id="btnCloud" onclick="setMode('cloud')">
-                Cloud Broker<br><small style="font-weight:400;font-size:11px;">WebSocket / WSS</small>
-              </button>
-            </div>
-          </div>
-
-          <!-- Local settings -->
-          <div id="localBlock" class="mqtt-conn-block" style="display:none;">
-            <h4>Local Broker</h4>
-            <div class="mqtt-field-row">
-              <label>Protocol</label>
-              <select id="localProto" onchange="updateProtoNote()">
-                <option value="tcp">TCP (plain, port 1883)</option>
-                <option value="ssl">TLS/SSL (port 8883)</option>
-              </select>
-            </div>
-            <div class="mqtt-field-row">
-              <label>Broker IP</label>
-              <input type="text" id="localHost" placeholder="e.g. 192.168.1.100" spellcheck="false" autocomplete="off">
-            </div>
-            <div class="mqtt-field-row">
-              <label>Port</label>
-              <input type="number" id="localPort" min="1" max="65535" value="1883" style="max-width:100px;">
-            </div>
-            <div class="mqtt-field-row">
-              <label>Username</label>
-              <input type="text" id="localUser" placeholder="Optional" spellcheck="false" autocomplete="off">
-            </div>
-            <div class="mqtt-field-row">
-              <label>Password</label>
-              <input type="password" id="localPass" placeholder="Optional" spellcheck="false" autocomplete="off">
-            </div>
-            <div class="mqtt-proto-note" id="localProtoNote">Plain TCP — no encryption.</div>
-          </div>
-
-          <!-- Cloud settings -->
-          <div id="cloudBlock" class="mqtt-conn-block" style="display:none;">
-            <h4>Cloud Broker</h4>
-            <div class="mqtt-field-row">
-              <label>Protocol</label>
-              <select id="cloudProto" onchange="updateProtoNote()">
-                <option value="ws">WS (WebSocket plain)</option>
-                <option value="wss">WSS (WebSocket over TLS)</option>
-              </select>
-            </div>
-            <div class="mqtt-field-row">
-              <label>Host</label>
-              <input type="text" id="cloudHost" placeholder="e.g. 10.12.27.21 or broker.emqx.io" spellcheck="false" autocomplete="off">
-            </div>
-            <div class="mqtt-field-row">
-              <label>Port</label>
-              <input type="number" id="cloudPort" min="1" max="65535" value="8083" style="max-width:100px;">
-            </div>
-            <div class="mqtt-field-row">
-              <label>WS Path</label>
-              <input type="text" id="cloudPath" placeholder="/mqtt" value="/mqtt" spellcheck="false">
-            </div>
-            <div class="mqtt-field-row">
-              <label>Username</label>
-              <input type="text" id="cloudUser" placeholder="Optional" spellcheck="false" autocomplete="off">
-            </div>
-            <div class="mqtt-field-row">
-              <label>Password</label>
-              <input type="password" id="cloudPass" placeholder="Optional" spellcheck="false" autocomplete="off">
-            </div>
-            <div class="mqtt-proto-note" id="cloudProtoNote">WS — plain WebSocket.</div>
-          </div>
-
-          <p class="mqtt-hint">Changes apply on Save. ESP32 will reconnect to new broker.</p>
-
-          <div style="margin-top:14px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-            <span id="mqttSaveMsg" class="form-status-msg"></span>
-            <button type="submit" class="btn-save-formula">Save MQTT Config</button>
-          </div>
+          <span class="status-box-sub" id="tgStatusSub">Waiting for Node-RED status&hellip;</span>
         </div>
       </div>
-    </form>
+
+      <!-- Unified Device Settings & Alert Settings -->
+      <form id="iotAlertForm" onsubmit="saveIotAlerts(event)">
+        <div class="tg-section">
+          <div class="tg-section-header">
+            <span class="tg-section-title">Device &amp; Alert Settings</span>
+            <span class="mqtt-conn-badge connected">Always On (Node-RED Hub)</span>
+          </div>
+
+          <!-- Device Settings (Only Device Name) -->
+          <div class="tg-row">
+            <label for="deviceName">Device Name</label>
+            <input type="text" id="deviceName" placeholder="e.g. lab_main_s3" required spellcheck="false" autocomplete="off">
+            <span class="tg-field-hint">
+              Fleet identifier used on MQTT topics (<code>&lt;node&gt;/telemetry</code>, <code>&lt;node&gt;/boot</code>, <code>&lt;node&gt;/cmd</code>) and Node-RED Telegram commands.
+            </span>
+          </div>
+
+          <hr class="tg-subsection-divider">
+
+          <!-- Alert Settings (Always On — No Disable Toggle) -->
+          <div class="tg-row">
+            <label for="alertEveryVal">Alert Every</label>
+            <input type="number" id="alertEveryVal" min="0" max="9999" value="5"
+              style="width:90px;padding:6px 10px;border:1px solid var(--border-color);border-radius:6px;font-size:14px;font-family:'Courier New',monospace;">
+            <select id="alertEveryUnit"
+              style="padding:6px 10px;border:1px solid var(--border-color);border-radius:6px;font-size:13px;">
+              <option value="seconds">seconds</option>
+              <option value="minutes" selected>minutes</option>
+              <option value="hours">hours</option>
+            </select>
+            <span class="tg-field-hint">
+              0 = disabled &mdash; publishes periodic lab sensor &amp; safety reports to Node-RED Telegram at this interval.
+            </span>
+          </div>
+
+          <div class="tg-alert-list">
+            <div class="tg-alert-item">State 1: Warning (Gas Leak)</div>
+            <div class="tg-alert-item">State 2: Critical (Toxic Leak)</div>
+            <div class="tg-alert-item">State 3: Emergency (Fire)</div>
+            <div class="tg-alert-item">State 4: Sensor Glitch</div>
+            <div class="tg-alert-item">Recovery to Normal</div>
+            <div class="tg-alert-item">Boot / Online IP</div>
+            <div class="tg-alert-item">Offline (LWT)</div>
+            <div class="tg-alert-item">OTA Progress</div>
+            <div class="tg-alert-item">Periodic Report</div>
+          </div>
+
+          <div class="tg-btn-row">
+            <button type="submit" class="btn-save-formula">Save &amp; Apply</button>
+            <button type="button" class="btn-calc" id="btnTest" onclick="sendTestMessage()">Send Test Message</button>
+            <span id="iotActionMsg" class="form-status-msg"></span>
+          </div>
+        </div>
+      </form>
+
+      <!-- Fleet Bot Commands Reference (Centralized Node-RED Hub) -->
+      <div class="tg-section">
+        <div class="tg-section-header">
+          <span class="tg-section-title">Fleet Bot Commands Reference (Node-RED)</span>
+        </div>
+        <table class="tg-cmd-table">
+          <thead>
+            <tr>
+              <th>Command</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>/nodes</code></td>
+              <td>List all registered boards with online/offline status, LAN IP, board type, and FW/FS versions</td>
+            </tr>
+            <tr>
+              <td><code>/status [node]</code></td>
+              <td>Current safety state (State 0&ndash;4), actuator / LoRa RX status, and LAN IP</td>
+            </tr>
+            <tr>
+              <td><code>/sensors [node]</code></td>
+              <td>Latest Temperature, Humidity, Pressure, TVOC, eCO2, IR Flame, and Radar Presence + Distance</td>
+            </tr>
+            <tr>
+              <td><code>/health [node]</code></td>
+              <td>Live chip temperature, free heap/PSRAM, Wi-Fi RSSI, CPU freq, uptime, and FW/FS versions</td>
+            </tr>
+            <tr>
+              <td><code>/ota &lt;node&gt;</code></td>
+              <td>Trigger Remote GitHub OTA update on the target board (enforces State 0 Normal interlock on Main Node)</td>
+            </tr>
+            <tr>
+              <td><code>/help</code></td>
+              <td>Display the Fleet Telegram Bot command reference</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+    </div>
 
     <div class="site-footer">&copy; Smart Laboratory Monitoring System. All rights reserved.</div>
   </div>
 
   <script src="/app.js"></script>
   <script>
-    let currentMode = 'local';
-    let mqttFormLoaded = false;
+    let formLoaded = false;
 
-    function setMode(mode) {
-      currentMode = mode;
-      document.getElementById('localBlock').style.display = mode === 'local' ? '' : 'none';
-      document.getElementById('cloudBlock').style.display = mode === 'cloud' ? '' : 'none';
-      document.getElementById('btnLocal').classList.toggle('active', mode === 'local');
-      document.getElementById('btnCloud').classList.toggle('active', mode === 'cloud');
-      updateProtoNote();
+    function updateStatusBadges(d) {
+      const mqttBadge = document.getElementById('mqttConnBadge');
+      mqttBadge.textContent = d.mqttConnected ? '\u25cf Connected' : '\u25cf Disconnected';
+      mqttBadge.className = 'mqtt-conn-badge ' + (d.mqttConnected ? 'connected' : 'disconnected');
+
+      if (d.brokerEndpoint) {
+        document.getElementById('brokerEndpointDisp').textContent = d.brokerEndpoint;
+      }
+
+      const tgBadge = document.getElementById('tgConnBadge');
+      const tgSub = document.getElementById('tgStatusSub');
+      const tgOnline = Boolean(d.mqttConnected && d.telegramConnected);
+      tgBadge.textContent = tgOnline ? '\u25cf Connected' : '\u25cf Disconnected';
+      tgBadge.className = 'mqtt-conn-badge ' + (tgOnline ? 'connected' : 'disconnected');
+
+      if (!d.mqttConnected) {
+        tgSub.textContent = 'Unavailable — MQTT broker disconnected';
+      } else if (tgOnline) {
+        tgSub.textContent = 'Active via centralized Node-RED Fleet Hub';
+      } else if (d.telegramStatus === 'not_configured') {
+        tgSub.textContent = 'Node-RED Telegram credentials not configured';
+      } else {
+        tgSub.textContent = 'Node-RED Telegram Hub offline';
+      }
     }
 
-    function updateProtoNote() {
-      const lp = document.getElementById('localProto').value;
-      const cp = document.getElementById('cloudProto').value;
-      document.getElementById('localProtoNote').textContent = lp === 'ssl' ? 'TLS/SSL — encrypted.' : 'Plain TCP — no encryption.';
-      document.getElementById('cloudProtoNote').textContent = cp === 'wss' ? 'WSS — encrypted WebSocket. Recommended for cloud.' : 'WS — plain WebSocket.';
-    }
-
-    document.getElementById('localProto').addEventListener('change', function () {
-      document.getElementById('localPort').value = this.value === 'ssl' ? '8883' : '1883';
-    });
-
-    document.getElementById('cloudProto').addEventListener('change', function () {
-      document.getElementById('cloudPort').value = this.value === 'wss' ? '8084' : '8083';
-      if (!document.getElementById('cloudPath').value) document.getElementById('cloudPath').value = '/mqtt';
-    });
-
-    function updateMqttStatusBadge(d) {
-      const badge = document.getElementById('mqttConnBadge');
-      badge.textContent = d.mqttConnected ? '\u25cf Connected' : '\u25cf Disconnected';
-      badge.className = 'mqtt-conn-badge ' + (d.mqttConnected ? 'connected' : 'disconnected');
-      document.getElementById('activeHost').textContent = d.mqttHost || '--';
-      document.getElementById('activeSummary').textContent = d.mqttMode
-        ? '(' + d.mqttMode + ' / ' + (d.mqttProto || '').toUpperCase() + ' :' + d.mqttPort + ')' : '';
-    }
-
-    async function loadMqttConfig() {
+    async function loadConfig() {
       try {
         const res = await fetch('/getConfig');
         if (res.redirected) { window.location.reload(); return; }
         const d = await res.json();
-        if (!mqttFormLoaded) {
-          mqttFormLoaded = true;
+        if (!formLoaded) {
+          formLoaded = true;
           document.getElementById('deviceName').value = d.deviceName || 'lab_main_s3';
-          const mode = (d.mqttMode === 'cloud') ? 'cloud' : 'local';
-          setMode(mode);
-
-          const lp = (d.mqttProto === 'ssl') ? 'ssl' : 'tcp';
-          document.getElementById('localProto').value = lp;
-          document.getElementById('localHost').value = (mode === 'local') ? (d.mqttHost || '') : '';
-          document.getElementById('localPort').value = (mode === 'local' && d.mqttPort) ? d.mqttPort : (lp === 'ssl' ? 8883 : 1883);
-          document.getElementById('localUser').value = (mode === 'local') ? (d.mqttUser || '') : '';
-          document.getElementById('localPass').value = (mode === 'local') ? (d.mqttPass || '') : '';
-
-          const cp = (d.mqttProto === 'wss') ? 'wss' : 'ws';
-          document.getElementById('cloudProto').value = cp;
-          document.getElementById('cloudHost').value = (mode === 'cloud') ? (d.mqttHost || '') : '';
-          document.getElementById('cloudPort').value = (mode === 'cloud' && d.mqttPort) ? d.mqttPort : (cp === 'wss' ? 8084 : 8083);
-          document.getElementById('cloudPath').value = d.mqttPath || '/mqtt';
-          document.getElementById('cloudUser').value = (mode === 'cloud') ? (d.mqttUser || '') : '';
-          document.getElementById('cloudPass').value = (mode === 'cloud') ? (d.mqttPass || '') : '';
-          updateProtoNote();
+          if (d.alertEveryVal !== undefined) document.getElementById('alertEveryVal').value = d.alertEveryVal;
+          if (d.alertEveryUnit) document.getElementById('alertEveryUnit').value = d.alertEveryUnit;
         }
-        updateMqttStatusBadge(d);
+        updateStatusBadges(d);
       } catch (e) { console.error(e); }
     }
 
-    document.getElementById('mqttForm').onsubmit = async function (e) {
+    async function saveIotAlerts(e) {
       e.preventDefault();
-      const msg = document.getElementById('mqttSaveMsg');
+      const msg = document.getElementById('iotActionMsg');
       msg.style.color = '#555';
       msg.textContent = 'Saving...';
 
-      const params = new URLSearchParams();
-      params.set('deviceName', document.getElementById('deviceName').value.trim() || 'lab_main_s3');
-      params.set('mqttMode', currentMode);
-      if (currentMode === 'local') {
-        params.set('mqttProto', document.getElementById('localProto').value);
-        params.set('mqttHost', document.getElementById('localHost').value.trim());
-        params.set('mqttPort', document.getElementById('localPort').value);
-        params.set('mqttPath', '');
-        params.set('mqttUser', document.getElementById('localUser').value);
-        params.set('mqttPass', document.getElementById('localPass').value);
-      } else {
-        params.set('mqttProto', document.getElementById('cloudProto').value);
-        params.set('mqttHost', document.getElementById('cloudHost').value.trim());
-        params.set('mqttPort', document.getElementById('cloudPort').value);
-        params.set('mqttPath', document.getElementById('cloudPath').value.trim() || '/mqtt');
-        params.set('mqttUser', document.getElementById('cloudUser').value);
-        params.set('mqttPass', document.getElementById('cloudPass').value);
-      }
+      const body = new URLSearchParams({
+        deviceName: document.getElementById('deviceName').value.trim() || 'lab_main_s3',
+        alertEveryVal: document.getElementById('alertEveryVal').value,
+        alertEveryUnit: document.getElementById('alertEveryUnit').value
+      });
       try {
         const r = await fetch('/save', {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: params.toString()
+          body: body.toString()
         });
         if (r.ok) {
           msg.style.color = '#16a34a';
-          msg.textContent = 'MQTT config saved! Reconnecting...';
-          setTimeout(loadMqttConfig, 1500);
+          msg.textContent = 'Saved and applied.';
+          setTimeout(loadConfig, 1200);
         } else {
           msg.style.color = '#dc2626';
           msg.textContent = 'Save failed: ' + await r.text();
@@ -255,10 +231,28 @@
         msg.style.color = '#dc2626';
         msg.textContent = 'Network error.';
       }
-    };
+    }
 
-    loadMqttConfig();
-    setInterval(() => { if (document.visibilityState !== 'hidden') loadMqttConfig(); }, 4000);
+    async function sendTestMessage() {
+      const btn = document.getElementById('btnTest');
+      const msg = document.getElementById('iotActionMsg');
+      btn.disabled = true;
+      msg.style.color = '#555';
+      msg.textContent = 'Publishing test alert to Node-RED...';
+      try {
+        const r = await fetch('/telegramTest', { method: 'POST' });
+        const txt = await r.text();
+        msg.style.color = r.ok ? '#16a34a' : '#dc2626';
+        msg.textContent = txt;
+      } catch (err) {
+        msg.style.color = '#dc2626';
+        msg.textContent = 'Network error.';
+      }
+      btn.disabled = false;
+    }
+
+    loadConfig();
+    setInterval(() => { if (document.visibilityState !== 'hidden') loadConfig(); }, 3000);
   </script>
 </body>
 

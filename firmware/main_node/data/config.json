@@ -2,11 +2,8 @@
   "deviceName": "lab_main_s3",
   "wifiSsid": "",
   "wifiPass": "",
-  "mqttMode": "local",
-  "mqttProto": "tcp",
-  "mqttHost": "",
-  "mqttPort": 1883,
-  "mqttPath": "/mqtt",
-  "mqttUser": "",
-  "mqttPass": ""
+  "mqttUser": "esp32_fleet",
+  "mqttPass": "CHANGE_ME_ESP32_FLEET_PASS",
+  "alertEveryVal": 5,
+  "alertEveryUnit": "minutes"
 }
