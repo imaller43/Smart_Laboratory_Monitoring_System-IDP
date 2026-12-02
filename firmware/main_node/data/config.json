@@ -3,7 +3,7 @@
   "wifiSsid": "",
   "wifiPass": "",
   "mqttUser": "esp32_fleet",
-  "mqttPass": "CHANGE_ME_ESP32_FLEET_PASS",
+  "mqttPass": "KamiBERR@DT208999",
   "alertEveryVal": 5,
   "alertEveryUnit": "minutes"
 }
