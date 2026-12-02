@@ -1,7 +1,11 @@
 // ============================================================================
-//  Smart Laboratory Safety Monitoring System — Gateway Node (ESP32 Super Mini)
+//  Smart Laboratory Safety Monitoring System — Gateway Node
+//  Hardware  : Seeed Studio XIAO ESP32C3 (Single-Core RISC-V, 4MB Flash)
 //  Role      : 433 MHz LoRa SX1278 Fallback Receiver -> Wi-Fi / MQTT / Telegram
-//  Pinout    : SCK=4, MISO=5, MOSI=6, CS=7, RST=3, DIO0=10 (docs/BluePrint.md)
+//  Pinout    : SCK=D2(4), MISO=D3(5), MOSI=D4(6), CS=D5(7),
+//              RST=D1(3), DIO0=D10(10) — Strapping-Safe (docs/BluePrint.md)
+//  Toolchain : Arduino IDE 2.3.11 | Board: XIAO_ESP32C3
+//              Partition Scheme: Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)
 // ============================================================================
 
 #include "FS.h"
@@ -126,7 +130,7 @@ uint8_t prevMainState = 0;
 const char *AP_FALLBACK_SSID = "LabSafety-GW-Setup";
 const char *AP_FALLBACK_PASS = "12345678";
 
-char deviceName[32] = "lab_gateway_mini";
+char deviceName[32] = "lab_gateway_xiao";
 char wifiSsid[64] = "";
 char wifiPass[64] = "";
 
@@ -176,12 +180,14 @@ unsigned long lastMqttRetry = 0;
 const unsigned long mqttRetryInterval = 5000;
 bool shouldReboot = false;
 volatile bool otaRunning = false;
+volatile bool otaTlsBusy = false;
 String lastOtaStatus = "";
 
 void applyMqttTransport();
 void wsEventHandler(WStype_t type, uint8_t *payload, size_t length);
 void mqttCallback(char *topic, byte *payload, unsigned int length);
 void tgSend(const String &msg);
+void triggerOTA();
 
 uint32_t getAlertIntervalMs() {
   if (tgConfig.alertEveryVal == 0)
@@ -197,7 +203,7 @@ uint32_t getAlertIntervalMs() {
 //  CONFIG LOAD / SAVE (LittleFS)
 // ============================================================================
 void loadConfig() {
-  strlcpy(deviceName, "lab_gateway_mini", sizeof(deviceName));
+  strlcpy(deviceName, "lab_gateway_xiao", sizeof(deviceName));
   wifiSsid[0] = '\0';
   wifiPass[0] = '\0';
   strlcpy(mqttCfg.mode, "local", sizeof(mqttCfg.mode));
@@ -225,7 +231,7 @@ void loadConfig() {
   DynamicJsonDocument doc(2048);
 #endif
   if (!deserializeJson(doc, f)) {
-    strlcpy(deviceName, doc["deviceName"] | "lab_gateway_mini",
+    strlcpy(deviceName, doc["deviceName"] | "lab_gateway_xiao",
             sizeof(deviceName));
     strlcpy(wifiSsid, doc["wifiSsid"] | "", sizeof(wifiSsid));
     strlcpy(wifiPass, doc["wifiPass"] | "", sizeof(wifiPass));
@@ -410,7 +416,7 @@ void restoreConfigs() {
 }
 
 // ============================================================================
-//  TELEGRAM BOT LOGIC
+//  TELEGRAM BOT LOGIC (Single-Core RISC-V Core 0 Task)
 // ============================================================================
 void initTelegramBot() {
   tgInitialized = false;
@@ -438,7 +444,7 @@ String buildStatusMsg() {
   uint8_t st = lastTelemetry.state <= 4 ? lastTelemetry.state : 0;
   char buf[420];
   snprintf(buf, sizeof(buf),
-           "*LoRa Gateway Status*\n"
+           "*LoRa Gateway Status (XIAO ESP32C3)*\n"
            "Gateway IP: `%s`\n"
            "LoRa 433MHz Radio: *%s*\n"
            "Packets Received: `%lu`\n"
@@ -487,7 +493,7 @@ String buildHealthMsg() {
   String ip = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString()
                                               : WiFi.softAPIP().toString();
   snprintf(buf, sizeof(buf),
-           "*ESP32 Super Mini Gateway Health*\n"
+           "*XIAO ESP32C3 Gateway Health*\n"
            "Chip Temp: `%.1f C`\n"
            "Free Heap: `%lu KB`\n"
            "WiFi RSSI: `%d dBm`\n"
@@ -514,7 +520,7 @@ void handleTelegramMessage(const telegramMessage &m) {
         "*Smart Lab LoRa Gateway Commands*\n\n"
         "/status — Gateway radio status, packet count & last Main state\n"
         "/sensors — Last sensor payload received via 433 MHz LoRa\n"
-        "/health — Gateway chip temp, heap, WiFi RSSI, IP & uptime\n"
+        "/health — XIAO ESP32C3 chip temp, heap, WiFi RSSI, IP & uptime\n"
         "/help — Show command list",
         "Markdown");
   } else if (text == "/status") {
@@ -532,7 +538,7 @@ void handleTelegramMessage(const telegramMessage &m) {
 void telegramTask(void *pv) {
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(TG_POLL_MS));
-    if (!tgInitialized || !tgConfig.enabled)
+    if (otaTlsBusy || !tgInitialized || !tgConfig.enabled)
       continue;
     if (WiFi.status() != WL_CONNECTED)
       continue;
@@ -547,6 +553,168 @@ void telegramTask(void *pv) {
     for (int i = 0; i < n; i++) {
       handleTelegramMessage(tgBot.messages[i]);
     }
+  }
+}
+
+// ============================================================================
+//  REMOTE GITHUB OTA UPDATE (On-Demand via "Check for Update" Button)
+// ============================================================================
+bool downloadAndFlash(WiFiClientSecure *client, const String &url,
+                      int command) {
+  HTTPClient http;
+  http.begin(*client, url);
+  int httpCode = http.GET();
+  bool success = false;
+  if (httpCode == HTTP_CODE_OK) {
+    if (command == U_SPIFFS)
+      backupConfigs();
+    int contentLength = http.getSize();
+    if (Update.begin(contentLength, command)) {
+      WiFiClient *stream = http.getStreamPtr();
+      size_t written = Update.writeStream(*stream);
+      if (written == (size_t)contentLength && Update.end() &&
+          Update.isFinished()) {
+        if (command == U_SPIFFS)
+          restoreConfigs();
+        success = true;
+      }
+    }
+  }
+  http.end();
+  return success;
+}
+
+void performGitHubOTA() {
+  lastOtaStatus = "Checking remote repository for Gateway updates...";
+  otaTlsBusy = true;
+
+  WiFiClientSecure *client = new WiFiClientSecure;
+  if (!client) {
+    otaTlsBusy = false;
+    lastOtaStatus = "OTA failed: Out of memory.";
+    tgSend("Gateway OTA failed: Out of memory.");
+    return;
+  }
+  client->setInsecure();
+
+  HTTPClient http;
+  http.begin(*client, "https://raw.githubusercontent.com/imaller43/"
+                      "Smart_Laboratory_Monitoring_System-IDP/main/firmware/"
+                      "gateway_version.json");
+  int httpCode = http.GET();
+  if (httpCode != HTTP_CODE_OK) {
+    lastOtaStatus =
+        "Update check failed: Could not fetch firmware/gateway_version.json "
+        "(HTTP " +
+        String(httpCode) + ").";
+    http.end();
+    delete client;
+    otaTlsBusy = false;
+    tgSend("Gateway OTA check failed: Could not fetch gateway_version.json");
+    return;
+  }
+  String payload = http.getString();
+  http.end();
+
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument doc;
+#else
+  StaticJsonDocument<512> doc;
+#endif
+  if (deserializeJson(doc, payload)) {
+    lastOtaStatus = "Update check failed: Invalid gateway_version.json format.";
+    delete client;
+    otaTlsBusy = false;
+    tgSend("Gateway OTA check failed: Invalid gateway_version.json format.");
+    return;
+  }
+
+  float newFwVer = doc["firmware_version"] | FIRMWARE_VERSION;
+  float newFsVer = doc["fs_version"] | currentFsVersion;
+  String fwUrl = doc["firmware_url"] | "";
+  String fsUrl = doc["fs_url"] | "";
+
+  bool fwHasNewer =
+      (newFwVer - FIRMWARE_VERSION) > 0.001f && fwUrl.length() > 0;
+  bool fsHasNewer =
+      (newFsVer - currentFsVersion) > 0.001f && fsUrl.length() > 0;
+
+  // Same-version guard: do NOT overwrite if remote version is same or older
+  if (!fwHasNewer && !fsHasNewer) {
+    lastOtaStatus = "System is already up to date (Firmware v" +
+                    String(FIRMWARE_VERSION, 1) + ", LittleFS v" +
+                    String(currentFsVersion, 1) + "). No update applied.";
+    delete client;
+    otaTlsBusy = false;
+    tgSend("*Gateway is already up to date.*\nFirmware: `v" +
+           String(FIRMWARE_VERSION, 1) + "`\nLittleFS: `v" +
+           String(currentFsVersion, 1) + "`");
+    return;
+  }
+
+  bool rebootNeeded = false;
+  bool fwOk = false, fsOk = false;
+
+  if (fwHasNewer) {
+    lastOtaStatus = "Downloading Gateway firmware v" + String(newFwVer, 1) + "...";
+    if (downloadAndFlash(client, fwUrl, U_FLASH)) {
+      lastOtaStatus = "Gateway firmware updated to v" + String(newFwVer, 1) + "!";
+      fwOk = true;
+      rebootNeeded = true;
+    } else {
+      lastOtaStatus = "Gateway firmware update failed.";
+    }
+  }
+
+  if (fsHasNewer) {
+    lastOtaStatus = "Downloading Gateway LittleFS v" + String(newFsVer, 1) + "...";
+    if (downloadAndFlash(client, fsUrl, U_SPIFFS)) {
+      lastOtaStatus = "Gateway LittleFS updated to v" + String(newFsVer, 1) + "!";
+      fsOk = true;
+      rebootNeeded = true;
+    } else {
+      lastOtaStatus = "Gateway LittleFS update failed.";
+    }
+  }
+
+  // Free GitHub TLS client before re-enabling Telegram TLS polling
+  delete client;
+  otaTlsBusy = false;
+
+  if (rebootNeeded) {
+    String summary = "*Gateway OTA Update Complete!* Rebooting XIAO ESP32C3...";
+    if (fwOk)
+      summary += "\nFirmware: `v" + String(newFwVer, 1) + "`";
+    if (fsOk)
+      summary += "\nLittleFS: `v" + String(newFsVer, 1) + "`";
+    lastOtaStatus = "Update complete! Rebooting XIAO ESP32C3...";
+    tgSend(summary);
+    if (tgInitialized && tgConfig.enabled && strlen(tgConfig.chatId) > 0 &&
+        WiFi.status() == WL_CONNECTED) {
+      unsigned long waitStart = millis();
+      while (uxQueueMessagesWaiting(tgOutQueue) > 0 &&
+             millis() - waitStart < 6000) {
+        delay(100);
+      }
+      delay(1500);
+    }
+    delay(500);
+    ESP.restart();
+  } else {
+    tgSend("*Gateway OTA Update Failed.*\n" + lastOtaStatus);
+  }
+}
+
+void otaTask(void *pv) {
+  performGitHubOTA();
+  otaRunning = false;
+  vTaskDelete(NULL);
+}
+
+void triggerOTA() {
+  if (!otaRunning) {
+    otaRunning = true;
+    xTaskCreatePinnedToCore(otaTask, "OTATask", 8192, NULL, 1, NULL, 0);
   }
 }
 
@@ -599,7 +767,11 @@ void wsEventHandler(WStype_t type, uint8_t *payload, size_t length) {
   }
 }
 
-void mqttCallback(char *topic, byte *payload, unsigned int length) {}
+void mqttCallback(char *topic, byte *payload, unsigned int length) {
+  if (strcmp(topic, "esp32/gateway_ota_trigger") == 0) {
+    triggerOTA();
+  }
+}
 
 void reconnectMQTT() {
   if (WiFi.status() != WL_CONNECTED || mqttCfg.host[0] == '\0')
@@ -607,10 +779,15 @@ void reconnectMQTT() {
   if (strcmp(mqttCfg.mode, "cloud") == 0 && !wsBridge.connected())
     return;
 
+  bool connected = false;
   if (strlen(mqttCfg.user) > 0)
-    mqtt.connect(deviceName, mqttCfg.user, mqttCfg.pass);
+    connected = mqtt.connect(deviceName, mqttCfg.user, mqttCfg.pass);
   else
-    mqtt.connect(deviceName);
+    connected = mqtt.connect(deviceName);
+
+  if (connected) {
+    mqtt.subscribe("esp32/gateway_ota_trigger");
+  }
 }
 
 void checkAndForwardLoRaPackets() {
@@ -620,9 +797,6 @@ void checkAndForwardLoRaPackets() {
   int packetSize = LoRa.parsePacket();
   if (packetSize <= 0)
     return;
-
-  // Blink onboard LED briefly when a LoRa packet arrives
-  digitalWrite(PIN_STATUS_LED, LED_ON_LEVEL);
 
   String incoming = "";
   while (LoRa.available() && incoming.length() < 480) {
@@ -692,8 +866,6 @@ void checkAndForwardLoRaPackets() {
       mqtt.publish("lab_main_s3/telemetry", incoming.c_str());
     }
   }
-
-  digitalWrite(PIN_STATUS_LED, LED_OFF_LEVEL);
 }
 
 // ============================================================================
@@ -1035,7 +1207,7 @@ void handleTelegramTest() {
   }
   saveConfig();
   saveTelegramConfig();
-  tgSend("*Test OK!* Smart Laboratory LoRa Gateway Bot is online.\n\n" +
+  tgSend("*Test OK!* Smart Laboratory LoRa Gateway (XIAO ESP32C3) is online.\n\n" +
          buildStatusMsg());
   server.send(200, "text/plain", "Queued — check Telegram in ~3 seconds");
 }
@@ -1043,19 +1215,21 @@ void handleTelegramTest() {
 void handleCheckUpdate() {
   if (!requireAuth())
     return;
-  lastOtaStatus = "System is already up to date (Firmware v" +
-                  String(FIRMWARE_VERSION, 1) + ", LittleFS v" +
-                  String(currentFsVersion, 1) + "). No update applied.";
-  server.send(200, "text/plain", lastOtaStatus);
+  if (WiFi.status() != WL_CONNECTED) {
+    server.send(400, "text/plain",
+                "Wi-Fi STA is not connected. Connect to Wi-Fi first.");
+    return;
+  }
+  triggerOTA();
+  server.send(200, "text/plain",
+              "Checking remote repository for Gateway updates... Watch banner "
+              "or Telegram for status.");
 }
 
 // ============================================================================
 //  SETUP
 // ============================================================================
 void setup() {
-  pinMode(PIN_STATUS_LED, OUTPUT);
-  digitalWrite(PIN_STATUS_LED, LED_OFF_LEVEL);
-
   // 1. Mount LittleFS & Load Configurations
   if (LittleFS.begin(true)) {
     if (LittleFS.exists("/fs_version.txt")) {
@@ -1071,8 +1245,8 @@ void setup() {
   loadUsers();
   loadTelegramConfig();
 
-  // 2. Initialize LoRa SX1278 (433 MHz) using BluePrint.md Custom SPI Pins
-  // SCK = GPIO 4, MISO = GPIO 5, MOSI = GPIO 6, CS = GPIO 7, RST = GPIO 3, DIO0 = GPIO 10
+  // 2. Initialize LoRa SX1278 (433 MHz) using XIAO ESP32C3 Strapping-Safe SPI
+  // SCK=D2(4), MISO=D3(5), MOSI=D4(6), CS=D5(7), RST=D1(3), DIO0=D10(10)
   SPI.begin(PIN_LORA_SCK, PIN_LORA_MISO, PIN_LORA_MOSI, PIN_LORA_CS);
   LoRa.setPins(PIN_LORA_CS, PIN_LORA_RST, PIN_LORA_DIO0);
   if (LoRa.begin(LORA_FREQUENCY)) {
@@ -1081,21 +1255,21 @@ void setup() {
 
   // 3. Start Wi-Fi (AP + STA so portal is always reachable)
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setSleep(false);
   WiFi.softAP(AP_FALLBACK_SSID, AP_FALLBACK_PASS);
 
   if (strlen(wifiSsid) > 0) {
     WiFi.begin(wifiSsid, wifiPass);
-    WiFi.setSleep(false);
     unsigned long startWait = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - startWait < 10000) {
       delay(250);
     }
   }
 
-  // 4. Initialize Telegram Bot Task (Core 0 — safe on single-core ESP32-C3 & dual-core S3)
+  // 4. Initialize Telegram Bot Task on Core 0 (Single-Core RISC-V ESP32-C3)
   tgOutQueue = xQueueCreate(8, 384);
   initTelegramBot();
-  xTaskCreatePinnedToCore(telegramTask, "TGTask", 12288, NULL, 1, &tgTaskHandle,
+  xTaskCreatePinnedToCore(telegramTask, "TGTask", 10240, NULL, 1, &tgTaskHandle,
                           0);
 
   applyMqttTransport();
@@ -1173,7 +1347,7 @@ void setup() {
         }
       });
 
-  // Manual LittleFS OTA Upload
+  // Manual LittleFS OTA Upload (with Config Backup/Restore)
   server.on(
       "/update/filesystem", HTTP_POST,
       []() {
@@ -1223,14 +1397,14 @@ void setup() {
 
   String ip = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString()
                                               : WiFi.softAPIP().toString();
-  tgSend("*Smart Lab LoRa Gateway Online*\nIP: `" + ip + "`\nLoRa 433MHz: `" +
-         String(loraReady ? "OK" : "NOT DETECTED") + "`\nFW: `v" +
-         String(FIRMWARE_VERSION, 1) + "` | FS: `v" +
+  tgSend("*Smart Lab LoRa Gateway (XIAO ESP32C3) Online*\nIP: `" + ip +
+         "`\nLoRa 433MHz: `" + String(loraReady ? "OK" : "NOT DETECTED") +
+         "`\nFW: `v" + String(FIRMWARE_VERSION, 1) + "` | FS: `v" +
          String(currentFsVersion, 1) + "`");
 }
 
 // ============================================================================
-//  LOOP
+//  LOOP (Single-Core RISC-V Core 0: HTTP, OTA, MQTT, LoRa RX, Periodic Report)
 // ============================================================================
 void loop() {
   if (shouldReboot) {
@@ -1266,4 +1440,7 @@ void loop() {
       tgSend("*Periodic LoRa Gateway Report*\n\n" + buildStatusMsg());
     }
   }
+
+  // Yield briefly so FreeRTOS TGTask & Wi-Fi stack share single RISC-V core smoothly
+  delay(2);
 }

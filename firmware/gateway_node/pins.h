@@ -1,20 +1,22 @@
 #pragma once
 
 // ============================================================
-//  ESP32 Super Mini (Gateway Node) GPIO Pinout Configuration
-//  Reference: docs/BluePrint.md (Section 9) & docs/hardware.md (Section 3)
+//  Seeed Studio XIAO ESP32C3 (Gateway Node) GPIO Pinout Config
+//  Reference: docs/BluePrint.md (Section 10),
+//             docs/hardware.md (Section 3) &
+//             docs/firmware.md (Section 10)
+// ============================================================
+//  NOTE: Intentionally avoids all ESP32-C3 boot strapping pins:
+//        D0 (GPIO 2), D8 (GPIO 8), and D9 (GPIO 9).
+//  NOTE: The XIAO ESP32C3 has NO programmable onboard user LED,
+//        so GPIO 8 (D8) is left completely untouched.
 // ============================================================
 
-// --- LoRa SX1278 433 MHz Module (Custom SPI Mapping) ---
-#define PIN_LORA_SCK        4   // Standard SPI Clock
-#define PIN_LORA_MISO       5   // Standard SPI Data In
-#define PIN_LORA_MOSI       6   // Standard SPI Data Out
-#define PIN_LORA_CS         7   // Chip Select (NSS)
-#define PIN_LORA_RST        3   // Reset
-#define PIN_LORA_DIO0       10  // Interrupt (DIO0)
+// --- LoRa SX1278 433 MHz Module (Strapping-Safe Custom SPI) ---
+#define PIN_LORA_SCK        4   // XIAO D2 -> SPI Clock
+#define PIN_LORA_MISO       5   // XIAO D3 -> SPI Data In
+#define PIN_LORA_MOSI       6   // XIAO D4 -> SPI Data Out
+#define PIN_LORA_CS         7   // XIAO D5 -> Chip Select (NSS)
+#define PIN_LORA_RST        3   // XIAO D1 -> Hardware Reset
+#define PIN_LORA_DIO0       10  // XIAO D10 -> Packet Interrupt (DIO0)
 #define LORA_FREQUENCY      433E6
-
-// --- Onboard Status LED (ESP32 Super Mini Blue LED on GPIO 8, Active-LOW) ---
-#define PIN_STATUS_LED      8
-#define LED_ON_LEVEL        LOW
-#define LED_OFF_LEVEL       HIGH

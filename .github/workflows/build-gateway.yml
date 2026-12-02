@@ -1,0 +1,95 @@
+name: Auto-Build XIAO ESP32C3 Gateway Firmware & LittleFS
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'firmware/gateway_node/**'
+  workflow_dispatch:
+
+concurrency:
+  group: firmware-ota-push
+  cancel-in-progress: false
+
+jobs:
+  build-gateway:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Arduino CLI
+        uses: arduino/setup-arduino-cli@v1.1.2
+
+      - name: Install ESP32 Core
+        run: |
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+
+      - name: Install Gateway Libraries
+        run: |
+          arduino-cli lib install "LoRa"
+          arduino-cli lib install "ArduinoJson"
+          arduino-cli lib install "PubSubClient"
+          arduino-cli lib install "UniversalTelegramBot" --no-deps
+          arduino-cli lib install "WebSockets"
+
+      - name: Compile XIAO ESP32C3 Gateway Firmware
+        run: |
+          # Compile for Seeed Studio XIAO ESP32C3 (4MB Flash, Minimal SPIFFS: 1.9MB APP x2 OTA + SPIFFS/LittleFS)
+          arduino-cli compile \
+            --fqbn esp32:esp32:XIAO_ESP32C3:PartitionScheme=min_spiffs \
+            firmware/gateway_node/gateway_node.ino \
+            --output-dir build_gw
+
+      - name: Setup mklittlefs
+        run: |
+          wget https://github.com/earlephilhower/mklittlefs/releases/download/4.1.0/x86_64-linux-gnu-mklittlefs-42acb97.tar.gz
+          tar -zxvf x86_64-linux-gnu-mklittlefs-42acb97.tar.gz
+          sudo cp mklittlefs/mklittlefs /usr/local/bin/
+          mklittlefs --version
+
+      - name: Build Gateway LittleFS Image (.bin)
+        run: |
+          mkdir -p build_gw/littlefs_data
+          cp -r firmware/gateway_node/data/* build_gw/littlefs_data/
+          if [ ! -f build_gw/littlefs_data/config.json ]; then
+            cp build_gw/littlefs_data/config.example.json build_gw/littlefs_data/config.json
+          fi
+          rm -f build_gw/littlefs_data/config.example.json
+
+          # Match exact spiffs partition size from installed Espressif min_spiffs.csv (e.g. 0x20000 = 131072 bytes)
+          SPIFFS_HEX=$(grep -E '^spiffs,' ~/.arduino15/packages/esp32/hardware/esp32/*/tools/partitions/min_spiffs.csv | head -n1 | awk -F',' '{gsub(/[ \t\r]/,"",$5); print $5}')
+          SPIFFS_SIZE=$(( ${SPIFFS_HEX:-0x20000} ))
+          echo "Detected min_spiffs LittleFS partition size: ${SPIFFS_HEX:-0x20000} (${SPIFFS_SIZE} bytes)"
+
+          mklittlefs -c build_gw/littlefs_data -p 256 -b 4096 -s ${SPIFFS_SIZE} build_gw/gateway_littlefs.bin
+
+      - name: Update gateway_version.json & Commit Binaries to GitHub
+        run: |
+          cp build_gw/gateway_node.ino.bin firmware/gateway_firmware.bin
+          cp build_gw/gateway_littlefs.bin firmware/gateway_littlefs.bin
+
+          FW_VER=$(grep -E '^#define[[:space:]]+FIRMWARE_VERSION' firmware/gateway_node/gateway_node.ino | sed -E 's/.*FIRMWARE_VERSION[[:space:]]+([0-9.]+).*/\1/')
+          FS_VER=$(tr -d '[:space:]' < firmware/gateway_node/data/fs_version.txt)
+          FW_VER=${FW_VER:-1.0}
+          FS_VER=${FS_VER:-1.0}
+
+          cat <<EOF > firmware/gateway_version.json
+          {
+            "firmware_version": ${FW_VER},
+            "fs_version": ${FS_VER},
+            "firmware_url": "https://raw.githubusercontent.com/imaller43/Smart_Laboratory_Monitoring_System-IDP/main/firmware/gateway_firmware.bin",
+            "fs_url": "https://raw.githubusercontent.com/imaller43/Smart_Laboratory_Monitoring_System-IDP/main/firmware/gateway_littlefs.bin"
+          }
+          EOF
+
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add firmware/gateway_firmware.bin firmware/gateway_littlefs.bin firmware/gateway_version.json
+          git commit -m "chore(gateway): auto-build XIAO ESP32C3 firmware v${FW_VER} and LittleFS v${FS_VER} [skip ci]" || echo "No changes to commit"
+          git pull --rebase origin ${{ github.ref_name }}
+          git push origin ${{ github.ref_name }}

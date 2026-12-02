@@ -1,4 +1,4 @@
-# Firmware (`ESP32-S3-N16R8` Main Node & `ESP32 Super Mini` LoRa Gateway)
+# Firmware (`ESP32-S3-N16R8` Main Node & `Seeed Studio XIAO ESP32C3` LoRa Gateway)
 
 **Owners:** Hardware & Embedded Engineer + Control Logic Developer
 
@@ -21,9 +21,9 @@ firmware/
 │       ├── telegram.json               # Default Telegram bot settings
 │       ├── users.json                  # Default login credentials (admin / admin123)
 │       └── fs_version.txt              # LittleFS image version
-├── gateway_node/                       # ESP32 Super Mini 433MHz LoRa Fallback Gateway & LittleFS GUI
-│   ├── gateway_node.ino                # LoRa RX (SCK=4, MISO=5, MOSI=6, CS=7, RST=3, DIO0=10) -> MQTT/Telegram
-│   ├── pins.h                          # Super Mini LoRa SPI & Status LED Pinout (from docs/BluePrint.md)
+├── gateway_node/                       # Seeed Studio XIAO ESP32C3 433MHz LoRa Fallback Gateway & LittleFS GUI
+│   ├── gateway_node.ino                # LoRa RX (SCK=D2/4, MISO=D3/5, MOSI=D4/6, CS=D5/7, RST=D1/3, DIO0=D10/10) -> MQTT/Telegram/OTA
+│   ├── pins.h                          # XIAO ESP32C3 Strapping-Safe LoRa SPI Pinout (from docs/BluePrint.md Section 10)
 │   └── data/                           # LittleFS Web GUI Files (Upload via Ctrl+Shift+P -> Upload LittleFS)
 ├── tests/
 │   └── polarity_and_hardware_test/     # Bench diagnostic sketch for I2C scan + Flame/Relay polarity check
@@ -39,9 +39,10 @@ firmware/
 - **Partition Scheme:** `Custom` (uses `main_node/partitions.csv`)
 - **Fallback AP:** `LabSafety-S3-Setup` (password: `12345678`, IP: `http://192.168.4.1`, login: `admin` / `admin123`)
 
-### 2. Gateway Node (`ESP32 Super Mini`) — [`gateway_node/gateway_node.ino`](./gateway_node/gateway_node.ino)
-- **Board:** `ESP32C3 Dev Module` (or `ESP32S3 Dev Module` if using an S3 Super Mini)
+### 2. Gateway Node (`Seeed Studio XIAO ESP32C3`) — [`gateway_node/gateway_node.ino`](./gateway_node/gateway_node.ino)
+- **External Antenna:** Snap the included 2.4 GHz U.FL FPC antenna onto the U.FL connector before powering on.
+- **Board:** `XIAO_ESP32C3` (under `esp32` by Espressif Systems v3.x — no new libraries required)
 - **USB CDC On Boot:** `Enabled`
 - **Flash Size:** `4MB (32Mb)`
-- **Partition Scheme:** `Default 4MB with spiffs (1.2MB APP/1.5MB SPIFFS)`
+- **Partition Scheme:** `Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)`
 - **Fallback AP:** `LabSafety-GW-Setup` (password: `12345678`, IP: `http://192.168.4.1`, login: `admin` / `admin123`)

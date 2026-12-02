@@ -96,9 +96,11 @@ The ESP32 flash memory is governed by a custom partition table separating the ap
 
 ### Gateway Node Board Configuration (`Seeed Studio XIAO ESP32C3`)
 *   **Board:** `XIAO_ESP32C3` (under `esp32` by Espressif Systems v3.x)
-*   **USB CDC On Boot:** `Enabled` *(required so `Serial.println()` outputs over the XIAO's native USB-C port)*
+*   **USB CDC On Boot:** `Enabled`
 *   **Flash Size:** `4MB (32Mb)`
+*   **Partition Scheme:** `Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)` *(ensures TLS + WebServer + MQTT + Telegram fit in dual OTA slots with LittleFS support)*
 *   **LoRa SPI Initialization:** `SPI.begin(4, 5, 6, 7);` (`SCK=D2`, `MISO=D3`, `MOSI=D4`, `CS=D5`) followed by `LoRa.setPins(7, 3, 10);` (`CS=D5`, `RST=D1`, `DIO0=D10`) at `433E6`
+*   **GitHub OTA Auto-Build:** `.github/workflows/build-gateway.yml` compiles `firmware/gateway_firmware.bin`, packs `firmware/gateway_littlefs.bin`, and syncs `firmware/gateway_version.json` on pushes to `firmware/gateway_node/**`.
 
 ### Required Libraries
 | Subsystem | Library | Author / Maintainer | Notes |

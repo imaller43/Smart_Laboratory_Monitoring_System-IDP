@@ -1,5 +1,5 @@
 {
-  "deviceName": "lab_gateway_mini",
+  "deviceName": "lab_gateway_xiao",
   "wifiSsid": "",
   "wifiPass": "",
   "mqttMode": "local",

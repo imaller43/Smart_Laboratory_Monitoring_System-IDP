@@ -53,7 +53,7 @@
 
           <div class="mqtt-field-row" style="margin-bottom:12px;">
             <label for="deviceName">Device Name</label>
-            <input type="text" id="deviceName" placeholder="e.g. lab_gateway_mini" spellcheck="false" autocomplete="off">
+            <input type="text" id="deviceName" placeholder="e.g. lab_gateway_xiao" spellcheck="false" autocomplete="off">
           </div>
 
           <div style="margin-bottom:10px;">
@@ -189,7 +189,7 @@
         const d = await res.json();
         if (!mqttFormLoaded) {
           mqttFormLoaded = true;
-          document.getElementById('deviceName').value = d.deviceName || 'lab_gateway_mini';
+          document.getElementById('deviceName').value = d.deviceName || 'lab_gateway_xiao';
           const mode = (d.mqttMode === 'cloud') ? 'cloud' : 'local';
           setMode(mode);
 
@@ -220,7 +220,7 @@
       msg.textContent = 'Saving...';
 
       const params = new URLSearchParams();
-      params.set('deviceName', document.getElementById('deviceName').value.trim() || 'lab_gateway_mini');
+      params.set('deviceName', document.getElementById('deviceName').value.trim() || 'lab_gateway_xiao');
       params.set('mqttMode', currentMode);
       if (currentMode === 'local') {
         params.set('mqttProto', document.getElementById('localProto').value);

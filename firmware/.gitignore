@@ -10,6 +10,8 @@ build/
 *.bin
 !firmware.bin
 !littlefs.bin
+!gateway_firmware.bin
+!gateway_littlefs.bin
 *.elf
 *.map
 *.hex
