@@ -68,8 +68,7 @@ docker run --rm \
   -v "${BACKEND_DIR}/mosquitto:/mosquitto/config" \
   -v "${BACKEND_DIR}/data/mosquitto/data:/mosquitto/data" \
   eclipse-mosquitto:2.0 sh -eu -c '
-    rm -f /mosquitto/config/passwd
-    touch /mosquitto/config/passwd
+    : > /mosquitto/config/passwd
     mosquitto_passwd -b /mosquitto/config/passwd "$U_NR" "$P_NR"
     mosquitto_passwd -b /mosquitto/config/passwd "$U_FLEET" "$P_FLEET"
     chown 1883:1883 /mosquitto/config/passwd /mosquitto/data

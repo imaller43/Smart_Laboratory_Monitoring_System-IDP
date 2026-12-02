@@ -263,7 +263,8 @@ Click **Save** — within 5 seconds the MQTT and Telegram Bot status badges turn
    Expected: `HTTP/2 404`.
 4. **Verify Retained `nodered/telegram/status` on Mosquitto:**
    ```bash
-   docker exec lab_mosquitto mosquitto_sub -h 127.0.0.1 -u esp32_fleet -P '<MQTT_ESP32_FLEET_PASS>' -t 'nodered/telegram/status' -C 1 -W 3
+   set -a && source ~/IDP-Research/backend/.env && set +a
+   docker exec lab_mosquitto mosquitto_sub -h 127.0.0.1 -u "$MQTT_ESP32_FLEET_USER" -P "$MQTT_ESP32_FLEET_PASS" -t 'nodered/telegram/status' -C 1 -W 3
    ```
    Expected output: `connected` *(or `not_configured` if Telegram env vars are blank)*.
 5. **Simulate States & Fleet Events (No Hardware Needed):**
@@ -301,8 +302,7 @@ nano .env
 # Confirm TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are filled in.
 
 bash scripts/init-secrets.sh --force
-docker compose up -d nodered
-docker compose restart mosquitto
+docker compose up -d --force-recreate mosquitto nodered
 docker compose ps
 ```
 
@@ -317,7 +317,7 @@ Run inside `~/IDP-Research/backend` unless noted:
 | **SSH into Azure VM** | `ssh -i ~/Downloads/<key>.pem azureuser@<AZURE_IP>` |
 | **Pull updated `flows.json` / `settings.js`** | `git pull origin main && docker compose restart nodered` |
 | **Apply `.env` changes (`CORS_ORIGIN`, Telegram)** | `bash scripts/init-secrets.sh --force && docker compose up -d nodered` |
-| **Apply `mosquitto.conf`, `acl.conf`, or MQTT password** | `bash scripts/init-secrets.sh --force && docker compose restart mosquitto nodered` |
+| **Apply `mosquitto.conf`, `acl.conf`, or MQTT password** | `bash scripts/init-secrets.sh --force && docker compose up -d --force-recreate mosquitto nodered` |
 | **Rebuild Node-RED after `Dockerfile` changes** | `docker compose up -d --build nodered` |
 | **Push Node-RED UI edits back to GitHub** | `cd ~/IDP-Research && git add backend/nodered/flows.json && git commit -m "backend: update nodered flows" && git push origin main` |
 | **Watch live logs** | `docker logs -f --tail 50 lab_nodered` *(or `lab_mosquitto`, `lab_influxdb`, `lab_cloudflared`)* |
