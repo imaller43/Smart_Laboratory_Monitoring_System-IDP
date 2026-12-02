@@ -23,6 +23,7 @@
 #define PIN_LORA_RST        14
 #define PIN_LORA_DIO0       15
 #define LORA_FREQUENCY      433E6
+#define LORA_SYNC_WORD      0xF3
 
 // --- Digital Input: IR Flame Sensor ---
 #define PIN_FLAME           4

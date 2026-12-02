@@ -29,7 +29,7 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 
-#define FIRMWARE_VERSION 1.4f
+#define FIRMWARE_VERSION 1.5f
 float currentFsVersion = 1.3f;
 
 // ─── Hardcoded Public Azure WSS MQTT Endpoint (Option 2 Security) ───────────
@@ -1205,9 +1205,10 @@ void publishTelemetryPacket(const TelemetryPacket &pkt) {
 
   // Fallback to 433 MHz LoRa SX1278 if Wi-Fi/MQTT is down OR during Emergency
   if (loraReady && (!sentMqtt || pkt.state != STATE_NORMAL)) {
-    LoRa.beginPacket();
-    LoRa.print(jsonPayload);
-    LoRa.endPacket(true); // async non-blocking TX
+    if (LoRa.beginPacket()) {
+      LoRa.print(jsonPayload);
+      LoRa.endPacket(true); // async non-blocking TX
+    }
   }
 }
 
@@ -1648,6 +1649,8 @@ void setup() {
   SPI.begin(PIN_LORA_SCK, PIN_LORA_MISO, PIN_LORA_MOSI, PIN_LORA_CS);
   LoRa.setPins(PIN_LORA_CS, PIN_LORA_RST, PIN_LORA_DIO0);
   if (LoRa.begin(LORA_FREQUENCY)) {
+    LoRa.setSyncWord(LORA_SYNC_WORD);
+    LoRa.enableCrc();
     loraReady = true;
   }
 

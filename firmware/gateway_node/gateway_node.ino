@@ -24,7 +24,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
-#define FIRMWARE_VERSION 1.1f
+#define FIRMWARE_VERSION 1.2f
 float currentFsVersion = 1.1f;
 
 // ─── Hardcoded Public Azure WSS MQTT Endpoint (Option 2 Security) ───────────
@@ -739,8 +739,27 @@ void checkAndForwardLoRaPackets() {
     return;
 
   String incoming = "";
-  while (LoRa.available() && incoming.length() < 480) {
-    incoming += (char)LoRa.read();
+  incoming.reserve(256);
+  while (LoRa.available()) {
+    char c = (char)LoRa.read();
+    if (incoming.length() < 256) {
+      incoming += c;
+    }
+  }
+  incoming.trim();
+
+  // Drop RF noise or truncated non-JSON frames cleanly before MQTT publish
+  if (incoming.length() < 2 || incoming[0] != '{')
+    return;
+
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument doc;
+#else
+  StaticJsonDocument<512> doc;
+#endif
+  if (deserializeJson(doc, incoming) || !doc.is<JsonObject>() ||
+      doc["state"].isNull()) {
+    return;
   }
 
   lastLoraRssi = LoRa.packetRssi();
@@ -748,42 +767,31 @@ void checkAndForwardLoRaPackets() {
   lastLoraRxMs = millis();
   loraPacketCount++;
 
-#if ARDUINOJSON_VERSION_MAJOR >= 7
-  JsonDocument doc;
-#else
-  StaticJsonDocument<512> doc;
-#endif
-  if (!deserializeJson(doc, incoming)) {
-    strlcpy(lastTelemetry.node, doc["node"] | "lab_main_s3",
-            sizeof(lastTelemetry.node));
-    lastTelemetry.state = doc["state"] | 0;
-    lastTelemetry.temp = doc["temp"] | 0.0f;
-    lastTelemetry.humidity = doc["humidity"] | 0.0f;
-    lastTelemetry.pressure = doc["pressure"] | 0.0f;
-    lastTelemetry.tvoc = doc["tvoc"] | 0;
-    lastTelemetry.eco2 = doc["eco2"] | 0;
-    lastTelemetry.flame = (doc["flame"] | 0) != 0;
-    lastTelemetry.presence = doc["presence"] | false;
-    lastTelemetry.distance_cm = doc["distance_cm"] | 0;
-    lastTelemetry.uptime_s = doc["uptime_s"] | 0;
+  sanitizeDeviceName(String(doc["node"] | "lab_main_s3"), lastTelemetry.node,
+                     sizeof(lastTelemetry.node), "lab_main_s3");
+  lastTelemetry.state = doc["state"] | 0;
+  lastTelemetry.temp = doc["temp"] | 0.0f;
+  lastTelemetry.humidity = doc["humidity"] | 0.0f;
+  lastTelemetry.pressure = doc["pressure"] | 0.0f;
+  lastTelemetry.tvoc = doc["tvoc"] | 0;
+  lastTelemetry.eco2 = doc["eco2"] | 0;
+  lastTelemetry.flame = (doc["flame"] | 0) != 0;
+  lastTelemetry.presence = doc["presence"] | false;
+  lastTelemetry.distance_cm = doc["distance_cm"] | 0;
+  lastTelemetry.uptime_s = doc["uptime_s"] | 0;
 
-    // Enrich JSON with LoRa gateway metadata before forwarding to MQTT
-    doc["via"] = "lora_gateway";
-    doc["lora_rssi"] = lastLoraRssi;
+  // Enrich JSON with LoRa gateway metadata before forwarding to MQTT
+  doc["node"] = lastTelemetry.node;
+  doc["via"] = "lora_gateway";
+  doc["lora_rssi"] = lastLoraRssi;
 
-    String outJson;
-    serializeJson(doc, outJson);
+  String outJson;
+  serializeJson(doc, outJson);
 
-    // Forward to the Main Node's MQTT telemetry topic (Node-RED handles RBE alerts)
-    String topic = String(lastTelemetry.node) + "/telemetry";
-    if (WiFi.status() == WL_CONNECTED && mqtt.connected()) {
-      mqtt.publish(topic.c_str(), outJson.c_str());
-    }
-  } else {
-    // Raw non-JSON fallback forward
-    if (WiFi.status() == WL_CONNECTED && mqtt.connected()) {
-      mqtt.publish("lab_main_s3/telemetry", incoming.c_str());
-    }
+  // Forward to the Main Node's MQTT telemetry topic (Node-RED handles RBE alerts)
+  String topic = String(lastTelemetry.node) + "/telemetry";
+  if (WiFi.status() == WL_CONNECTED && mqtt.connected()) {
+    mqtt.publish(topic.c_str(), outJson.c_str());
   }
 }
 
@@ -1134,6 +1142,8 @@ void setup() {
   SPI.begin(PIN_LORA_SCK, PIN_LORA_MISO, PIN_LORA_MOSI, PIN_LORA_CS);
   LoRa.setPins(PIN_LORA_CS, PIN_LORA_RST, PIN_LORA_DIO0);
   if (LoRa.begin(LORA_FREQUENCY)) {
+    LoRa.setSyncWord(LORA_SYNC_WORD);
+    LoRa.enableCrc();
     loraReady = true;
   }
 

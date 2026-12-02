@@ -20,3 +20,4 @@
 #define PIN_LORA_RST        3   // XIAO D1 -> Hardware Reset
 #define PIN_LORA_DIO0       10  // XIAO D10 -> Packet Interrupt (DIO0)
 #define LORA_FREQUENCY      433E6
+#define LORA_SYNC_WORD      0xF3
