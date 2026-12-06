@@ -29,7 +29,7 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 
-#define FIRMWARE_VERSION 1.5f
+#define FIRMWARE_VERSION 1.6f
 float currentFsVersion = 1.3f;
 
 // ─── Hardcoded Public Azure WSS MQTT Endpoint (Option 2 Security) ───────────
@@ -272,8 +272,18 @@ uint32_t getAbsoluteHumidity(float temperature, float humidity) {
 }
 
 bool sgpBaselineLoaded = false;
+unsigned long sgpInitMs = 0;
+
+void removeSgpBaselineFile() {
+  detachInterrupt(digitalPinToInterrupt(PIN_FLAME));
+  if (LittleFS.exists("/baseline.txt")) {
+    LittleFS.remove("/baseline.txt");
+  }
+  attachInterrupt(digitalPinToInterrupt(PIN_FLAME), onFlameISR, CHANGE);
+}
 
 void loadSgpBaseline() {
+  sgpBaselineLoaded = false;
   if (!sgpReady || !LittleFS.exists("/baseline.txt"))
     return;
   File f = LittleFS.open("/baseline.txt", "r");
@@ -281,39 +291,67 @@ void loadSgpBaseline() {
     return;
   String line = f.readStringUntil('\n');
   f.close();
+  line.trim();
+
+  // Only accept v2 baselines (12h-stabilized, mutex-free I2C).
+  // Purge legacy/potentially-corrupted baselines so SGP30 never locks at 0/400.
   uint32_t eco2_base = 0, tvoc_base = 0;
-  if (sscanf(line.c_str(), "%lx,%lx", &eco2_base, &tvoc_base) == 2) {
-    sgp.setIAQBaseline((uint16_t)eco2_base, (uint16_t)tvoc_base);
-    sgpBaselineLoaded = true;
+  if (line.startsWith("v2:") &&
+      sscanf(line.c_str() + 3, "%lx,%lx", &eco2_base, &tvoc_base) == 2 &&
+      eco2_base > 0 && eco2_base < 0xFFFF && tvoc_base > 0 &&
+      tvoc_base < 0xFFFF) {
+    if (sgp.setIAQBaseline((uint16_t)eco2_base, (uint16_t)tvoc_base)) {
+      sgpBaselineLoaded = true;
+    }
+  } else {
+    removeSgpBaselineFile();
   }
 }
 
 void clearStaleSgpBaseline() {
   if (!sgpReady)
     return;
-  detachInterrupt(digitalPinToInterrupt(PIN_FLAME));
-  if (LittleFS.exists("/baseline.txt")) {
-    LittleFS.remove("/baseline.txt");
-  }
-  attachInterrupt(digitalPinToInterrupt(PIN_FLAME), onFlameISR, CHANGE);
+  removeSgpBaselineFile();
   sgp.IAQinit();
+  sgpInitMs = millis();
   sgpBaselineLoaded = false;
 }
 
-void saveSgpBaseline() {
-  // Only save baseline when in clean air (State 0 Normal and TVOC < 200 ppb)
-  if (!sgpReady || latestSnapshot.state != STATE_NORMAL ||
-      latestSnapshot.tvoc >= 200)
+bool initSgp30(bool allowLoadBaseline) {
+  Wire.setClock(100000);
+  for (int attempt = 0; attempt < 3; attempt++) {
+    if (sgp.begin(&Wire)) {
+      sgpReady = true;
+      sgpInitMs = millis();
+      sgpBaselineLoaded = false;
+      if (allowLoadBaseline) {
+        loadSgpBaseline();
+      }
+      return true;
+    }
+    delay(50);
+  }
+  sgpReady = false;
+  return false;
+}
+
+// Called ONLY from sensorAndSafetyTask (single owner of the Wire I2C bus)
+void saveSgpBaseline(SafetyState state, uint16_t tvoc) {
+  // Only save baseline in clean air (State 0 Normal and TVOC < 200 ppb)
+  if (!sgpReady || state != STATE_NORMAL || tvoc >= 200)
     return;
   uint16_t eco2_base = 0, tvoc_base = 0;
   if (!sgp.getIAQBaseline(&eco2_base, &tvoc_base))
+    return;
+  if (eco2_base == 0 || eco2_base == 0xFFFF || tvoc_base == 0 ||
+      tvoc_base == 0xFFFF)
     return;
 
   // Briefly mute GPIO 4 hardware interrupt during flash write per docs/firmware.md
   detachInterrupt(digitalPinToInterrupt(PIN_FLAME));
   File f = LittleFS.open("/baseline.txt", "w");
   if (f) {
-    f.printf("%04X,%04X\n", eco2_base, tvoc_base);
+    f.printf("v2:%04X,%04X\n", eco2_base, tvoc_base);
     f.close();
   }
   attachInterrupt(digitalPinToInterrupt(PIN_FLAME), onFlameISR, CHANGE);
@@ -751,6 +789,9 @@ void sensorAndSafetyTask(void *pv) {
   unsigned long lastPollMs = 0;
   unsigned long lastPublishMs = 0;
   unsigned long lastHumidityCompMs = 0;
+  unsigned long lastSgpRetryMs = 0;
+  unsigned long lastBaselineSaveMs = 0;
+  uint8_t sgpFailCount = 0;
   float prevTemp = 25.0f;
   bool prevTempInitialized = false;
   bool baselineValidated = false;
@@ -804,35 +845,75 @@ void sensorAndSafetyTask(void *pv) {
             p = rp;
 
           // Feed BME280 Absolute Humidity Compensation to SGP30 every 30 seconds
-          if (sgpReady && (lastHumidityCompMs == 0 ||
-                           (now - lastHumidityCompMs >= 30000UL))) {
+          if (sgpReady && t > -10.0f && t < 80.0f && h >= 1.0f &&
+              h <= 100.0f &&
+              (lastHumidityCompMs == 0 ||
+               (now - lastHumidityCompMs >= 30000UL))) {
             lastHumidityCompMs = now;
             sgp.setHumidity(getAbsoluteHumidity(t, h));
           }
         }
-        if (sgpReady && sgp.IAQmeasure()) {
-          // 1) First 20 seconds after cold boot: allow SGP30 MOX heater to burn off moisture
-          if (now < 20000UL) {
-            tvoc = 0;
-            eco2 = 400;
-          } else {
-            // 2) At 20s mark: if an old (>1 week) baseline.txt caused a false spike (>= 400 ppb),
-            //    automatically purge the stale baseline and re-zero the SGP30 via IAQinit()
-            if (!baselineValidated) {
-              baselineValidated = true;
-              if (sgpBaselineLoaded && sgp.TVOC >= 400) {
-                clearStaleSgpBaseline();
-                tvoc = 0;
-                eco2 = 400;
+
+        // Auto-retry SGP30 initialization every 10s if missing at boot or dropped mid-run
+        if (!sgpReady && (now - lastSgpRetryMs >= 10000UL)) {
+          lastSgpRetryMs = now;
+          if (initSgp30(false)) {
+            now = millis();
+            sgpFailCount = 0;
+            baselineValidated = false;
+            lastHumidityCompMs = 0;
+          }
+        }
+
+        if (sgpReady) {
+          if (sgp.IAQmeasure()) {
+            sgpFailCount = 0;
+            // 1) First 20 seconds after (re)init: allow SGP30 MOX heater warm-up
+            if (now - sgpInitMs < 20000UL) {
+              tvoc = 0;
+              eco2 = 400;
+            } else {
+              // 2) At 20s mark: if a loaded baseline causes a false spike (>= 400 ppb),
+              //    automatically purge it and re-zero SGP30 via IAQinit()
+              if (!baselineValidated) {
+                baselineValidated = true;
+                if (sgpBaselineLoaded && sgp.TVOC >= 400) {
+                  clearStaleSgpBaseline();
+                  now = millis();
+                  tvoc = 0;
+                  eco2 = 400;
+                } else {
+                  tvoc = sgp.TVOC;
+                  eco2 = sgp.eCO2;
+                }
               } else {
                 tvoc = sgp.TVOC;
                 eco2 = sgp.eCO2;
               }
-            } else {
-              tvoc = sgp.TVOC;
-              eco2 = sgp.eCO2;
+            }
+          } else {
+            // Re-initialize SGP30 automatically after 5 consecutive I2C/CRC failures
+            sgpFailCount++;
+            if (sgpFailCount >= 5) {
+              sgpReady = false;
+              sgpFailCount = 0;
+              lastSgpRetryMs = now;
+              if (initSgp30(false)) {
+                now = millis();
+                baselineValidated = false;
+                lastHumidityCompMs = 0;
+              }
             }
           }
+        }
+
+        // Save SGP30 baseline ONLY from this task (no Wire I2C bus collision)
+        // and only after Sensirion's 12-hour stabilization window (then hourly)
+        if (sgpReady && (now - sgpInitMs >= 43200000UL) &&
+            (lastBaselineSaveMs == 0 ||
+             (now - lastBaselineSaveMs >= 3600000UL))) {
+          lastBaselineSaveMs = now;
+          saveSgpBaseline(currentState, tvoc);
         }
         sumTemp += t;
         sumTvoc += tvoc;
@@ -1614,12 +1695,15 @@ void setup() {
   loadConfig();
   loadUsers();
 
-  // 3. Initialize I2C Bus (GPIO 8 SDA, GPIO 9 SCL) — Non-blocking probe
+  // 3. Initialize I2C Bus (GPIO 8 SDA, GPIO 9 SCL) @ 100 kHz for breadboard stability
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  Wire.setClock(100000);
+  delay(50); // Allow sensor & OLED onboard regulators to settle after power-on
 
-  // Probe 1.3" SH1106 OLED (0x3C)
+  // Probe 1.3" SH1106 OLED (0x3C) — keep bus clock at 100 kHz (prevents U8g2 400 kHz jump)
   Wire.beginTransmission(0x3C);
   if (Wire.endTransmission() == 0) {
+    oled.setBusClock(100000);
     oled.begin();
     oledReady = true;
     oled.clearBuffer();
@@ -1634,11 +1718,8 @@ void setup() {
     bmeReady = true;
   }
 
-  // Probe SGP30 (0x58)
-  if (sgp.begin(&Wire)) {
-    sgpReady = true;
-    loadSgpBaseline();
-  }
+  // Probe SGP30 (0x58) with 3x retry & automatic purge of legacy baselines
+  initSgp30(true);
 
   // 4. Probe HLK-LD2410C Radar on UART1 (RX=18, TX=17 @ 256000 baud)
   radarSerial.begin(RADAR_BAUD, SERIAL_8N1, PIN_RADAR_RX, PIN_RADAR_TX);
@@ -1903,12 +1984,5 @@ void loop() {
       publishAlertMessage("periodic",
                           "Periodic Lab Report — " + buildSensorSummaryText());
     }
-  }
-
-  // Hourly SGP30 Baseline Save (every 3,600,000 ms)
-  static unsigned long lastBaselineSaveMs = 0;
-  if (sgpReady && (now - lastBaselineSaveMs >= 3600000UL)) {
-    lastBaselineSaveMs = now;
-    saveSgpBaseline();
   }
 }
