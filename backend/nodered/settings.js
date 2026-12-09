@@ -360,6 +360,17 @@ function createClerkAuthHelper() {
         };
     }
 
+    // Pre-warm Clerk JWKS signing keys on startup so first /api/auth/verify responds in milliseconds
+    if (jwksUrl) {
+        fetchJwks(true)
+            .then((keys) => {
+                console.log(`[Clerk] Pre-warmed ${keys.length} JWKS signing key(s) from ${jwksUrl}.`);
+            })
+            .catch((err) => {
+                console.warn(`[Clerk] Initial JWKS pre-warm skipped (${err.message}); will retry on first request.`);
+            });
+    }
+
     return {
         getStatus: () => ({
             configured: Boolean(jwksUrl),

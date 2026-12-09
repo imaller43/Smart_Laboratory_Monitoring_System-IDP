@@ -403,9 +403,30 @@ function initWebSocket() {
 }
 
 /* ==========================================================================
+   Stale Service Worker & Legacy Cache Cleanup
+   Removes any leftover Service Worker / Cache Storage from a previous website
+   hosted on the same custom domain so login/logout never flashes old pages.
+   ========================================================================== */
+function cleanupLegacyServiceWorkers() {
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((registrations) => Promise.all(registrations.map((reg) => reg.unregister())))
+      .catch(() => {});
+  }
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+      .catch(() => {});
+  }
+}
+
+/* ==========================================================================
    Application Bootstrap
    ========================================================================== */
 async function bootstrap() {
+  cleanupLegacyServiceWorkers();
   initClock();
   initModals();
   initGauges();

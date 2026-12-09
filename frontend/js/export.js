@@ -8,7 +8,41 @@ import { appState, getActiveRoom } from './state.js';
 import { fetchAlerts, fetchHistory } from './api.js';
 import { showToast } from './notifications.js';
 
+const XLSX_CDN_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
 let selectedRange = '24h';
+let xlsxLoadPromise = null;
+
+/**
+ * Lazy-load SheetJS (~850 KB) only when user opens Export Data or downloads .xlsx,
+ * keeping initial page load & Clerk login redirects fast.
+ */
+function ensureXlsxLoaded() {
+  if (typeof window.XLSX !== 'undefined') {
+    return Promise.resolve(window.XLSX);
+  }
+  if (!xlsxLoadPromise) {
+    xlsxLoadPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = XLSX_CDN_URL;
+      script.async = true;
+      script.crossOrigin = 'anonymous';
+      script.onload = () => {
+        if (typeof window.XLSX !== 'undefined') {
+          resolve(window.XLSX);
+        } else {
+          xlsxLoadPromise = null;
+          reject(new Error('Excel library loaded without exposing XLSX.'));
+        }
+      };
+      script.onerror = () => {
+        xlsxLoadPromise = null;
+        reject(new Error('Excel library (SheetJS) failed to load. Check internet connection and try again.'));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return xlsxLoadPromise;
+}
 
 export function initExportModal({ openModal, closeModal }) {
   const triggerBtn = document.getElementById('exportBtn');
@@ -26,6 +60,8 @@ export function initExportModal({ openModal, closeModal }) {
     statusEl.className = 'inline-status hidden';
     statusEl.textContent = '';
     openModal('exportModal');
+    // Preload SheetJS in the background while user chooses the day range
+    ensureXlsxLoaded().catch(() => {});
   });
 
   rangeGrid.querySelectorAll('.export-range-card').forEach((card) => {
@@ -37,12 +73,6 @@ export function initExportModal({ openModal, closeModal }) {
   });
 
   confirmBtn.addEventListener('click', async () => {
-    if (typeof XLSX === 'undefined') {
-      statusEl.className = 'inline-status error';
-      statusEl.textContent = 'Excel library (SheetJS) failed to load. Check internet connection and reload.';
-      return;
-    }
-
     const scope = scopeSelect.value;
     const includeAlerts = document.getElementById('exportIncludeAlerts').checked;
     const targetNode = scope === 'current' ? appState.activeNode : '';
@@ -50,10 +80,13 @@ export function initExportModal({ openModal, closeModal }) {
 
     confirmBtn.disabled = true;
     statusEl.className = 'inline-status';
-    statusEl.textContent = `Querying InfluxDB (${rangeMeta.label})...`;
+    statusEl.textContent = `Preparing Excel exporter & querying InfluxDB (${rangeMeta.label})...`;
 
     try {
-      const historyRes = await fetchHistory(selectedRange, targetNode);
+      const [XLSX, historyRes] = await Promise.all([
+        ensureXlsxLoaded(),
+        fetchHistory(selectedRange, targetNode)
+      ]);
       const rows = Array.isArray(historyRes && historyRes.data) ? historyRes.data : [];
 
       let alerts = [];

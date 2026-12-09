@@ -383,6 +383,11 @@ body.light-theme .badge.disconnected {
   background: rgba(59, 130, 246, 0.12);
 }
 
+.profile-pill-btn.is-verifying {
+  border-color: rgba(245, 158, 11, 0.45);
+  opacity: 0.92;
+}
+
 .profile-avatar {
   width: 26px;
   height: 26px;

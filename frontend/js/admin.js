@@ -58,7 +58,69 @@ function loadScript(src, attrs = {}) {
   });
 }
 
-async function initClerkSdk() {
+const ROLE_HINT_STORAGE_KEY = 'lab_safety_clerk_role_hint';
+let clerkInitPromise = null;
+let syncSeq = 0;
+
+function readRoleHint(userId) {
+  if (!userId) return null;
+  try {
+    const raw = sessionStorage.getItem(ROLE_HINT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.userId === userId && (parsed.role === 'admin' || parsed.role === 'viewer')) {
+      return parsed.role;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function saveRoleHint(userId, role) {
+  try {
+    if (!userId || !role || role === 'guest') {
+      sessionStorage.removeItem(ROLE_HINT_STORAGE_KEY);
+    } else {
+      sessionStorage.setItem(ROLE_HINT_STORAGE_KEY, JSON.stringify({ userId, role }));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Same-origin SPA router for ClerkJS so in-modal Sign-In and Sign-Out stay in-place
+ * with zero full-page reload (faster transition, keeps WebSocket open, avoids stale page flashes).
+ * Cross-origin redirects (e.g. Google OAuth) still perform normal browser navigation.
+ */
+function handleClerkNavigate(to, replace = false) {
+  try {
+    const target = new URL(to, window.location.origin);
+    if (target.origin !== window.location.origin) {
+      window.location.assign(target.href);
+      return Promise.resolve();
+    }
+    const nextUrl = target.pathname + target.search + target.hash;
+    if (replace) {
+      window.history.replaceState({}, '', nextUrl);
+    } else {
+      window.history.pushState({}, '', nextUrl);
+    }
+    return Promise.resolve();
+  } catch {
+    window.location.assign(to);
+    return Promise.resolve();
+  }
+}
+
+function initClerkSdk() {
+  if (clerkInitPromise) return clerkInitPromise;
+  clerkInitPromise = runClerkInit();
+  return clerkInitPromise;
+}
+
+async function runClerkInit() {
   const pk = CONFIG.clerkPublishableKey;
   if (!pk || pk.includes('YOUR_')) {
     appState.auth.clerkConfigured = false;
@@ -75,22 +137,27 @@ async function initClerkSdk() {
     return;
   }
 
-  const frontendApi = CONFIG.clerkFrontendApi || deriveClerkFrontendApi(pk);
+  const rawFrontendApi = CONFIG.clerkFrontendApi || deriveClerkFrontendApi(pk);
+  const frontendApi = rawFrontendApi
+    ? String(rawFrontendApi).trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+    : null;
   const primarySrc = frontendApi
     ? `https://${frontendApi}/npm/@clerk/clerk-js@5/dist/clerk.browser.js`
     : 'https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js';
 
-  try {
-    await loadScript(primarySrc, { 'data-clerk-publishable-key': pk });
-  } catch {
+  if (!window.Clerk) {
     try {
-      await loadScript('https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js', {
-        'data-clerk-publishable-key': pk
-      });
-    } catch (err) {
-      appState.auth.backendError = 'Could not load Clerk SDK from CDN.';
-      renderProfileUi();
-      return;
+      await loadScript(primarySrc, { 'data-clerk-publishable-key': pk });
+    } catch {
+      try {
+        await loadScript('https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js', {
+          'data-clerk-publishable-key': pk
+        });
+      } catch {
+        appState.auth.backendError = 'Could not load Clerk SDK from CDN.';
+        renderProfileUi();
+        return;
+      }
     }
   }
 
@@ -101,7 +168,10 @@ async function initClerkSdk() {
   }
 
   try {
-    await window.Clerk.load();
+    await window.Clerk.load({
+      routerPush: (to) => handleClerkNavigate(to, false),
+      routerReplace: (to) => handleClerkNavigate(to, true)
+    });
     appState.auth.clerkLoaded = true;
     appState.auth.backendError = null;
 
@@ -112,16 +182,19 @@ async function initClerkSdk() {
       return null;
     });
 
-    await syncAuthFromClerk();
-
-    let lastUserId = window.Clerk.user ? window.Clerk.user.id : null;
-    window.Clerk.addListener(async ({ user }) => {
-      const nextId = user ? user.id : null;
-      if (nextId !== lastUserId) {
-        lastUserId = nextId;
-        await syncAuthFromClerk();
+    let lastSessionKey = `${window.Clerk.user ? window.Clerk.user.id : ''}:${window.Clerk.session ? window.Clerk.session.id : ''}`;
+    window.Clerk.addListener(({ user, session }) => {
+      const nextKey = `${user ? user.id : ''}:${session ? session.id : ''}`;
+      if (nextKey !== lastSessionKey) {
+        lastSessionKey = nextKey;
+        if (user && typeof window.Clerk.closeSignIn === 'function') {
+          try { window.Clerk.closeSignIn(); } catch { /* already closed */ }
+        }
+        syncAuthFromClerk();
       }
     });
+
+    await syncAuthFromClerk();
   } catch (err) {
     appState.auth.backendError = `Clerk initialization failed: ${err.message}`;
     renderProfileUi();
@@ -129,10 +202,13 @@ async function initClerkSdk() {
 }
 
 async function syncAuthFromClerk() {
+  const mySeq = ++syncSeq;
   const user = window.Clerk && window.Clerk.user;
 
   if (!user) {
+    saveRoleHint(null, null);
     appState.auth.signedIn = false;
+    appState.auth.verifying = false;
     appState.auth.role = 'guest';
     appState.auth.userId = null;
     appState.auth.displayName = 'Guest Viewer';
@@ -149,39 +225,62 @@ async function syncAuthFromClerk() {
     (Array.isArray(user.emailAddresses) && user.emailAddresses[0] && user.emailAddresses[0].emailAddress) ||
     '';
 
+  const cachedRole = readRoleHint(user.id);
+  const metaRole = String((user.publicMetadata && user.publicMetadata.role) || '').toLowerCase();
+  const optimisticRole = cachedRole || (metaRole === 'admin' ? 'admin' : 'viewer');
+
+  // Show user profile immediately (never stay stuck displaying "Guest" while backend verifies)
   appState.auth.signedIn = true;
+  appState.auth.verifying = cachedRole === null;
+  appState.auth.role = optimisticRole;
   appState.auth.userId = user.id;
   appState.auth.displayName = user.fullName || user.username || primaryEmail || 'Signed-in User';
   appState.auth.email = primaryEmail;
   appState.auth.imageUrl = user.imageUrl || '';
   appState.auth.backendError = null;
+  renderProfileUi();
+  if (optimisticRole === 'admin') {
+    hooks.onAuthChanged();
+  }
 
-  // Verify admin privileges against Node-RED JWKS endpoint
+  // Always verify admin privileges authoritatively against Node-RED JWKS endpoint
   try {
     const res = await verifyAdminAuth();
+    if (mySeq !== syncSeq) return;
     if (res && res.isAdmin) {
       appState.auth.role = 'admin';
       appState.auth.backendError = null;
+      saveRoleHint(user.id, 'admin');
     } else {
       appState.auth.role = 'viewer';
+      saveRoleHint(user.id, 'viewer');
     }
   } catch (err) {
+    if (mySeq !== syncSeq) return;
     if (err.status === 403) {
       appState.auth.role = 'viewer';
+      saveRoleHint(user.id, 'viewer');
       appState.auth.backendError = 'Signed in, but this account is not on the backend admin list.';
     } else if (err.status === 404) {
-      // Backend hasn't been redeployed with /api/auth/verify yet — check publicMetadata fallback
-      const metaRole = String((user.publicMetadata && user.publicMetadata.role) || '').toLowerCase();
       appState.auth.role = metaRole === 'admin' ? 'admin' : 'viewer';
       appState.auth.backendError = 'Backend /api/auth/verify not deployed yet (using Clerk metadata fallback).';
     } else {
       appState.auth.role = 'viewer';
+      saveRoleHint(null, null);
       appState.auth.backendError = err.message || 'Unable to verify admin role with backend.';
     }
+  } finally {
+    if (mySeq === syncSeq) {
+      appState.auth.verifying = false;
+      renderProfileUi();
+      hooks.onAuthChanged();
+    }
   }
+}
 
-  renderProfileUi();
-  hooks.onAuthChanged();
+// Kick off Clerk SDK download & initialization as soon as module loads (don't wait for DOMContentLoaded)
+if (typeof document !== 'undefined') {
+  initClerkSdk();
 }
 
 export function renderProfileUi() {
@@ -196,6 +295,7 @@ export function renderProfileUi() {
 
   const { auth } = appState;
   const isAdmin = auth.role === 'admin';
+  const isVerifying = Boolean(auth.signedIn && auth.verifying);
 
   if (addRoomBtn) {
     addRoomBtn.classList.toggle('hidden', !isAdmin);
@@ -203,12 +303,18 @@ export function renderProfileUi() {
 
   if (profileBtn) {
     profileBtn.classList.toggle('is-admin', isAdmin);
+    profileBtn.classList.toggle('is-verifying', isVerifying);
   }
 
   // Avatar
   if (avatarEl) {
     avatarEl.textContent = '';
-    if (auth.signedIn && auth.imageUrl) {
+    if (isVerifying) {
+      const spinner = document.createElement('i');
+      spinner.className = 'fa-solid fa-spinner fa-spin';
+      spinner.setAttribute('aria-hidden', 'true');
+      avatarEl.appendChild(spinner);
+    } else if (auth.signedIn && auth.imageUrl) {
       const img = document.createElement('img');
       img.src = auth.imageUrl;
       img.alt = auth.displayName;
@@ -222,7 +328,7 @@ export function renderProfileUi() {
   }
 
   if (roleTextEl) {
-    roleTextEl.textContent = isAdmin ? 'Admin' : auth.signedIn ? 'Viewer' : 'Guest';
+    roleTextEl.textContent = isVerifying ? 'Verifying...' : isAdmin ? 'Admin' : auth.signedIn ? 'Viewer' : 'Guest';
   }
   if (nameEl) {
     nameEl.textContent = auth.displayName;
@@ -234,7 +340,13 @@ export function renderProfileUi() {
   }
   if (badgeEl) {
     badgeEl.className = `role-badge ${isAdmin ? 'role-admin' : auth.signedIn ? 'role-viewer' : 'role-guest'}`;
-    badgeEl.textContent = isAdmin ? 'ADMIN' : auth.signedIn ? 'VIEWER (READ-ONLY)' : 'GUEST';
+    badgeEl.textContent = isVerifying
+      ? 'VERIFYING...'
+      : isAdmin
+        ? 'ADMIN'
+        : auth.signedIn
+          ? 'VIEWER (READ-ONLY)'
+          : 'GUEST';
   }
 
   if (!actionsEl) return;
@@ -262,7 +374,10 @@ export function renderProfileUi() {
     if (auth.clerkLoaded && window.Clerk) {
       actionsEl.appendChild(
         makeBtn('fa-solid fa-right-to-bracket', 'Admin Sign In (Clerk)', () => {
-          window.Clerk.openSignIn({ appearance: getClerkAppearance() });
+          window.Clerk.openSignIn({
+            appearance: getClerkAppearance(),
+            fallbackRedirectUrl: window.location.pathname
+          });
         })
       );
     } else if (!auth.clerkConfigured) {
@@ -305,8 +420,26 @@ export function renderProfileUi() {
         'fa-solid fa-right-from-bracket',
         'Sign Out to Guest',
         async () => {
-          await window.Clerk.signOut();
-          showToast('Signed out — now viewing in Guest mode.', { type: 'info' });
+          // Immediately flip UI to Guest for instant feedback while Clerk ends the session in-place
+          ++syncSeq;
+          saveRoleHint(null, null);
+          appState.auth.signedIn = false;
+          appState.auth.verifying = false;
+          appState.auth.role = 'guest';
+          appState.auth.userId = null;
+          appState.auth.displayName = 'Guest Viewer';
+          appState.auth.email = '';
+          appState.auth.imageUrl = '';
+          appState.auth.backendError = null;
+          renderProfileUi();
+          hooks.onAuthChanged();
+          showToast('Signed out — now viewing in Guest mode.', { type: 'info', dedupeKey: 'clerk-signout' });
+          try {
+            await window.Clerk.signOut({ redirectUrl: window.location.pathname });
+          } catch {
+            // Re-sync if remote sign-out failed
+            syncAuthFromClerk();
+          }
         },
         'danger'
       )

@@ -7,6 +7,11 @@
   <title>Smart Laboratory Monitoring System</title>
   <link rel="icon" type="image/png" href="favicon.png">
 
+  <!-- Preconnect to Backend API & Clerk Auth for faster startup and login -->
+  <link rel="preconnect" href="https://lab-api.ikmaliman.my" crossorigin>
+  <link rel="preconnect" href="https://measured-lioness-72.clerk.accounts.dev" crossorigin>
+  <link rel="preload" as="script" crossorigin="anonymous" href="https://measured-lioness-72.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js">
+
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,13 +20,12 @@
   <!-- FontAwesome Icons (pinned 6.4.0) -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
 
-  <!-- Chart.js (pinned 4.4.7 UMD) -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+  <!-- Chart.js (pinned 4.4.7 UMD, deferred so it never blocks rendering) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" crossorigin="anonymous"></script>
 
-  <!-- SheetJS (pinned 0.18.5 for .xlsx Excel export) -->
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
+  <!-- SheetJS (xlsx 0.18.5) is lazy-loaded inside js/export.js when Export Data is opened -->
 
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body class="dark-theme">
   <!-- Sticky / Locked Top Header -->
@@ -697,6 +701,6 @@
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 
   <!-- Application Entry Module -->
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/app.js?v=2"></script>
 </body>
 </html>

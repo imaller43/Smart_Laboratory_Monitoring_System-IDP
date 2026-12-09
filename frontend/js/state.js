@@ -31,6 +31,7 @@ export const appState = {
     clerkConfigured: false,
     clerkLoaded: false,
     signedIn: false,
+    verifying: false,
     role: 'guest', // 'guest' | 'viewer' | 'admin'
     userId: null,
     displayName: 'Guest Viewer',

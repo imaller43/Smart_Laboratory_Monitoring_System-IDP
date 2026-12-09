@@ -1,5 +1,5 @@
 # Netlify deployment configuration (set Base directory = "frontend" in Netlify UI,
-# or point Publish directory directly to "frontend" from repository root).
+# or drag-and-drop the "frontend" folder directly onto Netlify Deploys).
 [build]
   publish = "."
 
@@ -10,3 +10,24 @@
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
     Permissions-Policy = "geolocation=(), microphone=(), camera=()"
+
+# Prevent stale browser/CDN caching of HTML, CSS, and ES modules after redeploys
+[[headers]]
+  for = "/"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/*.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/style.css"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/js/*"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

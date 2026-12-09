@@ -15,7 +15,10 @@ export const CONFIG = {
   clerkPublishableKey: (runtimeOverrides.clerkPublishableKey || 'pk_test_bWVhc3VyZWQtbGlvbmVzcy03Mi5jbGVyay5hY2NvdW50cy5kZXYk').trim(),
 
   // Optional explicit Clerk Frontend API domain (auto-derived from publishable key if left blank)
-  clerkFrontendApi: (runtimeOverrides.clerkFrontendApi || 'https://measured-lioness-72.clerk.accounts.dev').trim(),
+  clerkFrontendApi: (runtimeOverrides.clerkFrontendApi || 'measured-lioness-72.clerk.accounts.dev')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, ''),
 
   // Polling & Reconnect Timings
   healthPollIntervalMs: 30000,
