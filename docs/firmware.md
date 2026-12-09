@@ -41,13 +41,13 @@ To ensure zero-latency emergency response, the firmware strictly separates hardw
 ## 5. Dynamic Publishing Rules (Edge-Triggered)
 The firmware does not use absolute time (RTC). It uses relative uptime (`millis()`) to manage dual publishing modes:
 
-*   **Mode A: Periodic Telemetry (States 0 & 4)**
-    *   Interval: **Every 3 minutes (180,000 ms)**.
-    *   Action: Publishes the calculated average over the last 3 minutes.
+*   **Mode A: Periodic Telemetry + Real-Time Radar Split (States 0 & 4)**
+    *   Environmental Interval: **Every 3 minutes (180,000 ms)** — publishes the 3-minute averaged `temp`/`tvoc` alongside `humidity`, `pressure`, and `eco2`, and latches those environmental values.
+    *   Real-Time Radar Transitions: Whenever `presence_type` changes (`"none"` ↔ `"moving"` ↔ `"stationary"`), immediately publishes the full `<node>/telemetry` JSON over MQTT with live `presence`, `presence_type`, and `distance_cm` paired with the latched 3-minute environmental values (without resetting the 3-minute averaging timer or triggering offline LoRa spam).
 *   **Mode B: Real-Time Burst (States 1, 2, & 3)**
     *   Interval: **Every 1 second (1000 ms)**.
-    *   Action: Publishes live 1Hz raw data.
-*   **Edge-Trigger Override:** The exact millisecond the system transitions from any state to another, the ESP32 bypasses all timers and fires an **immediate MQTT payload**.
+    *   Action: Publishes live 1Hz raw data over MQTT (and 433 MHz LoRa fallback).
+*   **Edge-Trigger Override:** The exact millisecond the system transitions from any safety state to another, the ESP32 bypasses all timers and fires an **immediate MQTT (and LoRa fallback) payload**.
 
 ## 6. Backend Data Routing (Node-RED)
 The JSON payload published by the ESP32 is managed by Node-RED using a Split-Routing strategy:
@@ -76,7 +76,7 @@ Both the Main Node and Gateway Node host an embedded **3-tab Admin Maintenance P
     *   **Top Info Row:** IP address, Network status, active Safety State badge (plus LoRa 433 MHz radio status on Gateway).
     *   **Row 1 (Top, Side-by-Side):** **`Wi-Fi Credentials`** (left: SSID, Scan, Password) paired side-by-side with **`Authentication Process`** (right: change portal username/password).
     *   **Row 2 (Middle, Full-Width):** **`ESP32 Health`** (Main) / **`XIAO ESP32C3 Health & LoRa Receiver`** (Gateway) — metric cards arranged neatly across in an even horizontal row (`Internal Temp`, `Free Heap`, `WiFi RSSI`, `CPU Freq`, `Uptime`; plus `LoRa Packets RX` & `Last LoRa RSSI` on Gateway).
-    *   **Row 3 (Bottom, Full-Width — Main Node ONLY, directly under Health):** **`Live Sensor Readings & Actuators`** polled via `GET /getSensors` — displays BME280 (`Temperature °C`, `Humidity %`, `Pressure hPa`), SGP30 (`TVOC ppb`, `eCO2 ppm`), `IR Flame`, `HLK-LD2410C Radar` (`Presence Type`: `None` / `Moving` / `Stationary` + `Target Distance cm`), and live actuator badges (`Exhaust Fan`, `Sprinkler / Atomizer`, `Buzzer`).
+    *   **Row 3 (Bottom, Full-Width — Main Node ONLY, directly under Health):** **`Live Sensor Readings & Actuators`** polled via `GET /getSensors` — displays BME280 (`Temperature °C`, `Humidity %`, `Pressure hPa`), SGP30 (`TVOC ppb`, `eCO2 ppm`, with a one-click **`↻ Refresh SGP30`** button via `POST /refreshSgp30` to soft-reset SGP30, clear `/baseline.txt`, and run `IAQinit()` without rebooting the ESP32), `IR Flame`, `HLK-LD2410C Radar` (`Presence Type`: `None` / `Moving` / `Stationary` + `Target Distance cm`), and live actuator badges (`Exhaust Fan`, `Sprinkler / Atomizer`, `Buzzer`).
 2.  **`IoT & Alerts` (`/iot`) — Merged IoT + Telegram Tab (Both Nodes):**
     *   *(Replaces the former separate `/iot` and `/telegram` pages; `/telegram` redirects to `/iot`.)*
     *   **Top Status Bar:** Two live badges — **`MQTT Broker`** (`Connected` / `Disconnected`) and **`Telegram Bot (Node-RED)`** (`Connected` / `Disconnected`, driven by retained `nodered/telegram/status`).

@@ -29,8 +29,8 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 
-#define FIRMWARE_VERSION 1.7f
-float currentFsVersion = 1.4f;
+#define FIRMWARE_VERSION 1.8f
+float currentFsVersion = 1.5f;
 
 // ─── Hardcoded Public Azure WSS MQTT Endpoint (Option 2 Security) ───────────
 const char *MQTT_BROKER_HOST = "lab-mqtt.ikmaliman.my";
@@ -157,6 +157,7 @@ struct TelemetryPacket {
   uint16_t distance_cm;
   uint8_t state;
   bool isEdgeTrigger;
+  bool isRadarOnly;
   uint32_t uptime_s;
 };
 
@@ -284,7 +285,8 @@ uint32_t getAbsoluteHumidity(float temperature, float humidity) {
 }
 
 bool sgpBaselineLoaded = false;
-unsigned long sgpInitMs = 0;
+volatile unsigned long sgpInitMs = 0;
+volatile bool sgpRefreshRequested = false;
 
 void removeSgpBaselineFile() {
   detachInterrupt(digitalPinToInterrupt(PIN_FLAME));
@@ -345,6 +347,20 @@ bool initSgp30(bool allowLoadBaseline) {
   }
   sgpReady = false;
   return false;
+}
+
+// Called ONLY from sensorAndSafetyTask (single owner of the Wire I2C bus)
+// Purges baseline, soft-resets the SGP30 chip, and restarts IAQinit()
+bool refreshSgp30Now() {
+  removeSgpBaselineFile();
+  Wire.setClock(100000);
+  sgp.softReset();
+  delay(20);
+  bool ok = initSgp30(false);
+  if (oledReady) {
+    oled.setBusClock(100000);
+  }
+  return ok;
 }
 
 // Called ONLY from sensorAndSafetyTask (single owner of the Wire I2C bus)
@@ -813,6 +829,13 @@ void sensorAndSafetyTask(void *pv) {
   bool prevTempInitialized = false;
   bool baselineValidated = false;
   SafetyState currentState = STATE_NORMAL;
+  PresenceType lastPublishedPresence = PRESENCE_NONE;
+  bool envLatched = false;
+  float latchedTemp = 25.0f;
+  float latchedHumidity = 55.0f;
+  float latchedPressure = 1013.2f;
+  uint16_t latchedTvoc = 0;
+  uint16_t latchedEco2 = 400;
 
   // Running sum/count for Mode A (3-minute averaging in States 0 & 4)
   double sumTemp = 0.0;
@@ -821,6 +844,22 @@ void sensorAndSafetyTask(void *pv) {
 
   for (;;) {
     unsigned long now = millis();
+
+    // 0. Handle on-demand SGP30 soft-reset request from Web GUI / MQTT cleanly on Core 1
+    if (sgpRefreshRequested) {
+      sgpRefreshRequested = false;
+      refreshSgp30Now();
+      now = millis();
+      sgpFailCount = 0;
+      baselineValidated = false;
+      lastHumidityCompMs = 0;
+      if (sensorMutex &&
+          xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+        latestSnapshot.tvoc = 0;
+        latestSnapshot.eco2 = 400;
+        xSemaphoreGive(sensorMutex);
+      }
+    }
 
     // 1. Continuously parse HLK-LD2410C UART frames (none / moving / stationary)
     if (radarReady && radar.check() == MyLD2410::DATA) {
@@ -935,7 +974,7 @@ void sensorAndSafetyTask(void *pv) {
               sgpReady = false;
               sgpFailCount = 0;
               lastSgpRetryMs = now;
-              if (initSgp30(false)) {
+              if (refreshSgp30Now()) {
                 now = millis();
                 baselineValidated = false;
                 lastHumidityCompMs = 0;
@@ -1014,14 +1053,21 @@ void sensorAndSafetyTask(void *pv) {
         updateOledDisplay(snapCopy);
       }
 
-      // Dynamic Publishing Rules (Edge-Triggered + Mode A 3-min / Mode B 1-sec)
+      // Dynamic Publishing Rules:
+      // - Mode A (States 0 & 4): 3-min environmental avg + instant MQTT publish on presence_type change
+      // - Mode B (States 1, 2 & 3): 1-sec live burst
+      // - Edge-Trigger Override: immediate publish on any safety state change
       bool isBurstMode = (currentState == STATE_WARNING ||
                           currentState == STATE_CRITICAL ||
                           currentState == STATE_EMERGENCY);
       unsigned long pubInterval = isBurstMode ? 1000UL : 180000UL;
+      bool fullPublish = stateChanged || (now - lastPublishMs >= pubInterval);
+      bool presenceTypeChanged = (snapCopy.presenceType != lastPublishedPresence);
+      bool radarPublish = !fullPublish && !isBurstMode && presenceTypeChanged;
 
-      if (stateChanged || (now - lastPublishMs >= pubInterval)) {
+      if (fullPublish) {
         lastPublishMs = now;
+        lastPublishedPresence = snapCopy.presenceType;
         TelemetryPacket pkt;
         if (!isBurstMode && !stateChanged && sampleCount > 0) {
           pkt.temp = (float)(sumTemp / (double)sampleCount);
@@ -1042,6 +1088,37 @@ void sensorAndSafetyTask(void *pv) {
         pkt.distance_cm = snapCopy.distance_cm;
         pkt.state = (uint8_t)currentState;
         pkt.isEdgeTrigger = stateChanged;
+        pkt.isRadarOnly = false;
+        pkt.uptime_s = now / 1000UL;
+
+        // Latch latest published environmental values for intermediate radar updates
+        latchedTemp = pkt.temp;
+        latchedHumidity = pkt.humidity;
+        latchedPressure = pkt.pressure;
+        latchedTvoc = pkt.tvoc;
+        latchedEco2 = pkt.eco2;
+        envLatched = true;
+
+        if (telemetryQueue) {
+          xQueueSend(telemetryQueue, &pkt, 0);
+        }
+      } else if (radarPublish) {
+        // Trigger Style 2: instant presence_type update with latched 3-min env values
+        // Does NOT reset lastPublishMs or the 3-min environmental averaging accumulators
+        lastPublishedPresence = snapCopy.presenceType;
+        TelemetryPacket pkt;
+        pkt.temp = envLatched ? latchedTemp : snapCopy.temp;
+        pkt.humidity = envLatched ? latchedHumidity : snapCopy.humidity;
+        pkt.pressure = envLatched ? latchedPressure : snapCopy.pressure;
+        pkt.tvoc = envLatched ? latchedTvoc : snapCopy.tvoc;
+        pkt.eco2 = envLatched ? latchedEco2 : snapCopy.eco2;
+        pkt.flame = snapCopy.flame;
+        pkt.presence = snapCopy.presence;
+        pkt.presenceType = (uint8_t)snapCopy.presenceType;
+        pkt.distance_cm = snapCopy.distance_cm;
+        pkt.state = (uint8_t)currentState;
+        pkt.isEdgeTrigger = false;
+        pkt.isRadarOnly = true;
         pkt.uptime_s = now / 1000UL;
 
         if (telemetryQueue) {
@@ -1269,6 +1346,10 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
             "blocked",
             "Remote reboot blocked by safety interlock: lab is not in State 0 (Normal).");
       }
+    } else if (cmd == "refresh_sgp30") {
+      sgpRefreshRequested = true;
+      publishAlertMessage("info",
+                          "SGP30 soft-reset triggered (~20s warm-up).");
     }
   }
 }
@@ -1330,7 +1411,8 @@ void publishTelemetryPacket(const TelemetryPacket &pkt) {
   }
 
   // Fallback to 433 MHz LoRa SX1278 if Wi-Fi/MQTT is down OR during Emergency
-  if (loraReady && (!sentMqtt || pkt.state != STATE_NORMAL)) {
+  // Skip LoRa for radar-only Normal updates so offline RF airtime is conserved
+  if (loraReady && !pkt.isRadarOnly && (!sentMqtt || pkt.state != STATE_NORMAL)) {
     if (LoRa.beginPacket()) {
       LoRa.print(jsonPayload);
       LoRa.endPacket(true); // async non-blocking TX
@@ -1515,12 +1597,21 @@ void handleGetSensors() {
   doc["buzzerOn"] = snap.buzzerOn;
   doc["bmeReady"] = bmeReady;
   doc["sgpReady"] = sgpReady;
+  doc["sgpWarming"] = sgpReady && ((millis() - sgpInitMs) < 20000UL);
   doc["radarReady"] = radarReady;
 
   String out;
   serializeJson(doc, out);
   server.sendHeader("Cache-Control", "no-cache");
   server.send(200, "application/json", out);
+}
+
+void handleRefreshSgp30() {
+  if (!requireAuth())
+    return;
+  sgpRefreshRequested = true;
+  server.send(200, "text/plain",
+              "SGP30 soft-reset triggered (~20s warm-up)...");
 }
 
 void handleScanWifi() {
@@ -1844,6 +1935,7 @@ void setup() {
   server.on("/status", HTTP_GET, handleStatus);
   server.on("/getHealth", HTTP_GET, handleGetHealth);
   server.on("/getSensors", HTTP_GET, handleGetSensors);
+  server.on("/refreshSgp30", HTTP_POST, handleRefreshSgp30);
   server.on("/scanWifi", HTTP_GET, handleScanWifi);
   server.on("/saveWifi", HTTP_POST, handleSaveWifi);
   server.on("/saveAuth", HTTP_POST, handleSaveAuth);

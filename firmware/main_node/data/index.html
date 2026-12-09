@@ -153,7 +153,11 @@
     <div class="dash-section-card">
       <div class="dash-card-header">
         <h3 class="dash-card-title">Live Sensor Readings &amp; Actuators</h3>
-        <span class="mqtt-conn-badge connected" id="sensorLiveBadge">&#9679; Live 1.5s</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="form-status-msg" id="sgpRefreshMsg"></span>
+          <button type="button" class="btn-calc" id="btnRefreshSgp" onclick="refreshSgp30()" style="padding:4px 10px;font-size:11px;">&#8635; Refresh SGP30</button>
+          <span class="mqtt-conn-badge connected" id="sensorLiveBadge">&#9679; Live 1.5s</span>
+        </div>
       </div>
 
       <div class="sensor-row-grid">
@@ -346,7 +350,17 @@
           tvocEl.className = 'mc-value ' + (s.tvoc > 1500 ? 'red' : s.tvoc > 500 ? 'amber' : 'green');
         }
         document.getElementById('snEco2').textContent = typeof s.eco2 === 'number' ? s.eco2 + ' ppm' : '--';
-        document.getElementById('snSgpSub1').textContent = (s.sgpReady === false) ? 'SGP30 (Not Detected)' : 'SGP30 Air Quality';
+        const sgpSub = document.getElementById('snSgpSub1');
+        if (s.sgpReady === false) {
+          sgpSub.textContent = 'SGP30 (Not Detected)';
+          sgpSub.style.color = '#dc2626';
+        } else if (s.sgpWarming === true) {
+          sgpSub.textContent = 'SGP30 Warming Up (~20s)...';
+          sgpSub.style.color = '#d97706';
+        } else {
+          sgpSub.textContent = 'SGP30 Air Quality';
+          sgpSub.style.color = '';
+        }
 
         const flEl = document.getElementById('snFlame');
         flEl.textContent = s.flame ? 'DETECTED' : 'Clear';
@@ -482,6 +496,30 @@
         msg.style.color = '#dc2626';
         msg.textContent = 'Network error.';
       }
+    }
+
+    async function refreshSgp30() {
+      const btn = document.getElementById('btnRefreshSgp');
+      const msg = document.getElementById('sgpRefreshMsg');
+      btn.disabled = true;
+      msg.style.color = '#d97706';
+      msg.textContent = 'Resetting SGP30...';
+      try {
+        const r = await fetch('/refreshSgp30', { method: 'POST' });
+        const txt = await r.text();
+        if (r.ok) {
+          msg.style.color = '#16a34a';
+          msg.textContent = txt || 'SGP30 refreshed (~20s warm-up)';
+          setTimeout(() => { msg.textContent = ''; }, 6000);
+        } else {
+          msg.style.color = '#dc2626';
+          msg.textContent = txt || 'Refresh failed.';
+        }
+      } catch (err) {
+        msg.style.color = '#dc2626';
+        msg.textContent = 'Network error.';
+      }
+      setTimeout(() => { btn.disabled = false; }, 4000);
     }
 
     let _fetchingStatus = false, _fetchingHealth = false, _fetchingSensors = false;
