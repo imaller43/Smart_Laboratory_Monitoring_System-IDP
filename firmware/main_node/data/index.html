@@ -338,9 +338,7 @@
         }
         document.getElementById('snHum').textContent = typeof s.humidity === 'number' ? s.humidity.toFixed(1) + ' %' : '--';
         document.getElementById('snPress').textContent = typeof s.pressure === 'number' ? s.pressure.toFixed(1) + ' hPa' : '--';
-        if (s.bmeReady === false) {
-          document.getElementById('snBmeSub1').textContent = 'BME280 (Not Detected)';
-        }
+        document.getElementById('snBmeSub1').textContent = (s.bmeReady === false) ? 'BME280 (Not Detected)' : 'BME280 Ambient';
 
         const tvocEl = document.getElementById('snTvoc');
         if (typeof s.tvoc === 'number') {
@@ -348,19 +346,30 @@
           tvocEl.className = 'mc-value ' + (s.tvoc > 1500 ? 'red' : s.tvoc > 500 ? 'amber' : 'green');
         }
         document.getElementById('snEco2').textContent = typeof s.eco2 === 'number' ? s.eco2 + ' ppm' : '--';
-        if (s.sgpReady === false) {
-          document.getElementById('snSgpSub1').textContent = 'SGP30 (Not Detected)';
-        }
+        document.getElementById('snSgpSub1').textContent = (s.sgpReady === false) ? 'SGP30 (Not Detected)' : 'SGP30 Air Quality';
 
         const flEl = document.getElementById('snFlame');
         flEl.textContent = s.flame ? 'DETECTED' : 'Clear';
         flEl.className = 'mc-value ' + (s.flame ? 'red' : 'green');
 
+        const pType = (typeof s.presence_type === 'string' ? s.presence_type : (s.presence ? 'moving' : 'none')).toLowerCase();
         const prEl = document.getElementById('snPresence');
-        prEl.textContent = s.presence ? 'Detected' : 'None';
-        prEl.className = 'mc-value ' + (s.presence ? 'blue' : '');
+        const prSub = document.getElementById('snRadarSub1');
+        if (pType === 'moving') {
+          prEl.textContent = 'Moving';
+          prEl.className = 'mc-value blue';
+          prSub.textContent = 'Moving Target (HLK-LD2410C)';
+        } else if (pType === 'stationary') {
+          prEl.textContent = 'Stationary';
+          prEl.className = 'mc-value amber';
+          prSub.textContent = 'Still / Breathing (HLK-LD2410C)';
+        } else {
+          prEl.textContent = 'None';
+          prEl.className = 'mc-value';
+          prSub.textContent = 'No Target — Lab Empty';
+        }
 
-        document.getElementById('snDist').textContent = s.presence ? (s.distance_cm + ' cm') : '0 cm';
+        document.getElementById('snDist').textContent = (pType !== 'none' && typeof s.distance_cm === 'number') ? (s.distance_cm + ' cm') : '0 cm';
 
         const fanEl = document.getElementById('actFan');
         fanEl.className = 'actuator-pill' + (s.fanOn ? ' on-warn' : '');

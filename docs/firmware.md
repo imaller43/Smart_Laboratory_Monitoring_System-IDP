@@ -8,20 +8,23 @@ To ensure zero-latency emergency response, the firmware strictly separates hardw
 
 *   **Core 1: Hardware & Logic (High Priority)**
     *   **Hardware Interrupt (ISR):** Attached to the IR Flame Sensor (GPIO 4). Triggers instantly upon flame detection.
-    *   **Sensor & Display Task:** Polls BME280 and SGP30 via I2C (`GPIO 8` SDA, `GPIO 9` SCL) every 1000ms, reads human presence and target distance (`cm`) from the HLK-LD2410 mmWave radar via `HardwareSerial(1)` (`256000` baud on RX `GPIO 18`, TX `GPIO 17`), and updates the **1.3" SH1106 I2C OLED Display** with live readings, system state, and presence/distance. Maintains a Running Sum/Count for averaging (does not use arrays to save RAM).
+    *   **Sensor & Display Task:** Polls BME280 and SGP30 via I2C (`GPIO 8` SDA, `GPIO 9` SCL) at `100 kHz` every 1000ms, reads human presence (`presence`, `presence_type`: `"none"` | `"moving"` | `"stationary"`) and target distance (`cm`) from the HLK-LD2410C mmWave radar via `HardwareSerial(1)` (`256000` baud on RX `GPIO 18`, TX `GPIO 17`), and updates the **1.3" SH1106 I2C OLED Display** with live readings, system state, and presence type/distance. Maintains a Running Sum/Count for averaging (does not use arrays to save RAM).
     *   **State Machine Task:** Evaluates sensor data against the safety thresholds, triggers local GPIO actuators instantly, and passes payload data to Core 0.
 *   **Core 0: Network & Publishing (Lower Priority)**
-    *   **Network Task:** Waits for data from Core 1, formats it into JSON (including `temp`, `humidity`, `pressure`, `tvoc`, `eco2`, `flame`, `state`, `presence`, and `distance_cm`), and transmits via Wi-Fi/MQTT or falls back to SPI **433 MHz LoRa SX1278 (`433E6`)**.
+    *   **Network Task:** Waits for data from Core 1, formats it into JSON (including `temp`, `humidity`, `pressure`, `tvoc`, `eco2`, `flame`, `state`, `presence`, `presence_type`, and `distance_cm`), and transmits via Wi-Fi/MQTT or falls back to SPI **433 MHz LoRa SX1278 (`433E6`, Sync Word `0xF3`, CRC enabled)**.
 
 ## 2. Inter-Task Communication
-*   **Mutex (Shared Memory):** A global `SensorSnapshot` struct holds the latest temperature, humidity, pressure, TVOC, eCO2, flame status, radar `presence` (boolean), and radar target `distance_cm` (`uint16_t`). The Mutex is locked briefly by the Sensor Task to update data, and by the State Machine to read it, preventing asynchronous data corruption.
+*   **Mutex (Shared Memory):** A global `SensorSnapshot` struct holds the latest temperature, humidity, pressure, TVOC, eCO2, flame status, radar `presence` (boolean), `presenceType` (`PRESENCE_NONE` / `PRESENCE_MOVING` / `PRESENCE_STATIONARY`), and radar target `distance_cm` (`uint16_t`). The Mutex is locked briefly by the Sensor Task to update data, and by the State Machine to read it, preventing asynchronous data corruption.
 *   **FreeRTOS Queue:** When a state changes or a publish interval is reached, Core 1 pushes a data packet into a Queue. Core 0 reads from this Queue to format the JSON and publish. This ensures network lag never blocks GPIO actuation.
 
 ## 3. Sensor Polling, Radar & Local OLED Display
 *   **SGP30 & BME280:** Strictly polled at **1Hz (every 1 second)** to maintain the SGP30 MOX heater baseline.
 *   **Averaging:** Temperature and TVOC use a continuous `sum` and `count` variable. Upon publishing during periodic modes, the sum is divided by the count, and variables reset to zero.
-*   **HLK-LD2410 mmWave Radar:** Continuously parsed over `HardwareSerial(1)` at `256000` baud. Extracts `presence` (`true`/`false`) and target `distance_cm`, which are included in every MQTT/LoRa JSON payload and shown on both the **1.3" SH1106 OLED Display** and the remote web dashboard.
-*   **1.3" SH1106 OLED Display (`U8g2`):** Displays live Temperature, Humidity, TVOC/eCO2, active Safety State (`0–4`), and Radar Presence + Target Distance (`cm`).
+*   **HLK-LD2410C mmWave Radar:** Continuously parsed over `HardwareSerial(1)` at `256000` baud via `MyLD2410`. Classifies target status into **3 mutually exclusive categories** (`presence_type`) alongside backwards-compatible `presence` (`true`/`false`) and matching `distance_cm`:
+    *   `"none"` (`presence: false`, `distance_cm: 0`) — No target detected (lab is empty).
+    *   `"moving"` (`presence: true`, `distance_cm: movingTargetDistance()`) — Active movement (walking/working). Takes priority when both moving and stationary energy gates trigger simultaneously during motion.
+    *   `"stationary"` (`presence: true`, `distance_cm: stationaryTargetDistance()`) — Still human target (sitting still, fainted, or breathing micro-motion, where standard PIR sensors turn off).
+*   **1.3" SH1106 OLED Display (`U8g2`, locked @ `100 kHz` I2C):** Displays live Temperature, Humidity, TVOC/eCO2, active Safety State (`0–4`), and Radar Presence Type + Target Distance (`Radar:None (0cm)`, `Radar:Moving XXcm`, or `Rad:Stationary XXcm`).
 
 ## 4. State Machine Logic
 *   **State 0 (Normal):** TVOC < 500 ppb AND Temp < 32°C AND Flame == 0
@@ -73,7 +76,7 @@ Both the Main Node and Gateway Node host an embedded **3-tab Admin Maintenance P
     *   **Top Info Row:** IP address, Network status, active Safety State badge (plus LoRa 433 MHz radio status on Gateway).
     *   **Row 1 (Top, Side-by-Side):** **`Wi-Fi Credentials`** (left: SSID, Scan, Password) paired side-by-side with **`Authentication Process`** (right: change portal username/password).
     *   **Row 2 (Middle, Full-Width):** **`ESP32 Health`** (Main) / **`XIAO ESP32C3 Health & LoRa Receiver`** (Gateway) — metric cards arranged neatly across in an even horizontal row (`Internal Temp`, `Free Heap`, `WiFi RSSI`, `CPU Freq`, `Uptime`; plus `LoRa Packets RX` & `Last LoRa RSSI` on Gateway).
-    *   **Row 3 (Bottom, Full-Width — Main Node ONLY, directly under Health):** **`Live Sensor Readings & Actuators`** polled via `GET /getSensors` — displays BME280 (`Temperature °C`, `Humidity %`, `Pressure hPa`), SGP30 (`TVOC ppb`, `eCO2 ppm`), `IR Flame`, `HLK-LD2410C Radar` (`Presence` + `Target Distance cm`), and live actuator badges (`Exhaust Fan`, `Sprinkler / Atomizer`, `Buzzer`).
+    *   **Row 3 (Bottom, Full-Width — Main Node ONLY, directly under Health):** **`Live Sensor Readings & Actuators`** polled via `GET /getSensors` — displays BME280 (`Temperature °C`, `Humidity %`, `Pressure hPa`), SGP30 (`TVOC ppb`, `eCO2 ppm`), `IR Flame`, `HLK-LD2410C Radar` (`Presence Type`: `None` / `Moving` / `Stationary` + `Target Distance cm`), and live actuator badges (`Exhaust Fan`, `Sprinkler / Atomizer`, `Buzzer`).
 2.  **`IoT & Alerts` (`/iot`) — Merged IoT + Telegram Tab (Both Nodes):**
     *   *(Replaces the former separate `/iot` and `/telegram` pages; `/telegram` redirects to `/iot`.)*
     *   **Top Status Bar:** Two live badges — **`MQTT Broker`** (`Connected` / `Disconnected`) and **`Telegram Bot (Node-RED)`** (`Connected` / `Disconnected`, driven by retained `nodered/telegram/status`).
@@ -146,10 +149,12 @@ The ESP32 flash memory is governed by a custom partition table separating the ap
   "eco2": 412,
   "flame": 0,
   "presence": true,
+  "presence_type": "moving",
   "distance_cm": 124,
   "uptime_s": 3600
 }
 ```
+*   `presence_type` enum values: **`"none"`** (`presence: false`, `distance_cm: 0`), **`"moving"`** (`presence: true`, moving distance in cm; takes priority if both gates trigger), or **`"stationary"`** (`presence: true`, stationary/breathing distance in cm). Legacy `presence` boolean is always kept in sync for backwards compatibility. Payload size (~187 bytes) fits safely inside the 255-byte SX1278 LoRa packet limit and is forwarded verbatim by the Gateway Node (`via: "lora_gateway"`, `lora_rssi`).
 
 **2. Boot-Up Online Notice (`<node>/boot` — Retained, triggers Telegram IP notification):**
 ```json

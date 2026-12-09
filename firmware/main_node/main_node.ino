@@ -29,8 +29,8 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 
-#define FIRMWARE_VERSION 1.6f
-float currentFsVersion = 1.3f;
+#define FIRMWARE_VERSION 1.7f
+float currentFsVersion = 1.4f;
 
 // ─── Hardcoded Public Azure WSS MQTT Endpoint (Option 2 Security) ───────────
 const char *MQTT_BROKER_HOST = "lab-mqtt.ikmaliman.my";
@@ -120,6 +120,15 @@ const char *const STATE_LABELS[5] = {
     "NORMAL", "WARNING (GAS LEAK)", "CRITICAL (TOXIC LEAK)",
     "EMERGENCY (FIRE)", "SENSOR GLITCH"};
 
+enum PresenceType : uint8_t {
+  PRESENCE_NONE = 0,       // No Target — lab is empty
+  PRESENCE_MOVING = 1,     // Moving Target — walking / working
+  PRESENCE_STATIONARY = 2  // Stationary Target — sitting still / fainted / breathing
+};
+
+const char *const PRESENCE_TYPE_STR[3] = {"none", "moving", "stationary"};
+const char *const PRESENCE_TYPE_LABEL[3] = {"None", "Moving", "Stationary"};
+
 struct SensorSnapshot {
   float temp;
   float humidity;
@@ -128,6 +137,7 @@ struct SensorSnapshot {
   uint16_t eco2;
   bool flame;
   bool presence;
+  PresenceType presenceType;
   uint16_t distance_cm;
   SafetyState state;
   bool fanOn;
@@ -143,6 +153,7 @@ struct TelemetryPacket {
   uint16_t eco2;
   bool flame;
   bool presence;
+  uint8_t presenceType;
   uint16_t distance_cm;
   uint8_t state;
   bool isEdgeTrigger;
@@ -160,9 +171,10 @@ QueueHandle_t telemetryQueue = NULL;
 QueueHandle_t otaStatusQueue = NULL;
 TaskHandle_t sensorTaskHandle = NULL;
 
-SensorSnapshot latestSnapshot = {25.0f, 55.0f, 1013.2f, 0,     400,
-                                 false, false, 0,       STATE_NORMAL,
-                                 false, false, false};
+SensorSnapshot latestSnapshot = {25.0f, 55.0f, 1013.2f, 0,
+                                 400,   false, false,   PRESENCE_NONE,
+                                 0,     STATE_NORMAL,   false,
+                                 false, false};
 
 // Flame ISR flag
 volatile bool flameIsrTriggered = false;
@@ -768,10 +780,15 @@ void updateOledDisplay(const SensorSnapshot &snap) {
   snprintf(line3, sizeof(line3), "TVOC:%uppb CO2:%u", snap.tvoc, snap.eco2);
   oled.drawStr(0, 38, line3);
 
-  // Line 4: Radar Presence & Distance
+  // Line 4: Radar Presence Type & Distance (128px / 6px = 21 chars max)
   char line4[32];
-  snprintf(line4, sizeof(line4), "Radar:%s (%ucm)",
-           snap.presence ? "YES" : "NO", snap.distance_cm);
+  if (snap.presenceType == PRESENCE_MOVING) {
+    snprintf(line4, sizeof(line4), "Radar:Moving %ucm", snap.distance_cm);
+  } else if (snap.presenceType == PRESENCE_STATIONARY) {
+    snprintf(line4, sizeof(line4), "Rad:Stationary %ucm", snap.distance_cm);
+  } else {
+    snprintf(line4, sizeof(line4), "Radar:None (0cm)");
+  }
   oled.drawStr(0, 50, line4);
 
   // Line 5: Flame & Wi-Fi IP
@@ -805,13 +822,33 @@ void sensorAndSafetyTask(void *pv) {
   for (;;) {
     unsigned long now = millis();
 
-    // 1. Continuously parse HLK-LD2410C UART frames
+    // 1. Continuously parse HLK-LD2410C UART frames (none / moving / stationary)
     if (radarReady && radar.check() == MyLD2410::DATA) {
-      bool pres = radar.presenceDetected();
-      uint16_t dist = pres ? (uint16_t)radar.detectedDistance() : 0;
+      bool moving = radar.movingTargetDetected();
+      bool stationary = radar.stationaryTargetDetected();
+      bool anyPres = radar.presenceDetected();
+
+      PresenceType pType = PRESENCE_NONE;
+      uint16_t dist = 0;
+
+      if (moving) {
+        // Priority: moving overrides stationary when both energy gates trigger during motion
+        pType = PRESENCE_MOVING;
+        dist = (uint16_t)radar.movingTargetDistance();
+        if (dist == 0)
+          dist = (uint16_t)radar.detectedDistance();
+      } else if (stationary || anyPres) {
+        // Sitting still, fainted, or breathing (micro-motion)
+        pType = PRESENCE_STATIONARY;
+        dist = (uint16_t)radar.stationaryTargetDistance();
+        if (dist == 0)
+          dist = (uint16_t)radar.detectedDistance();
+      }
+
       if (sensorMutex &&
           xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-        latestSnapshot.presence = pres;
+        latestSnapshot.presence = (pType != PRESENCE_NONE);
+        latestSnapshot.presenceType = pType;
         latestSnapshot.distance_cm = dist;
         xSemaphoreGive(sensorMutex);
       }
@@ -1001,6 +1038,7 @@ void sensorAndSafetyTask(void *pv) {
         pkt.eco2 = snapCopy.eco2;
         pkt.flame = snapCopy.flame;
         pkt.presence = snapCopy.presence;
+        pkt.presenceType = (uint8_t)snapCopy.presenceType;
         pkt.distance_cm = snapCopy.distance_cm;
         pkt.state = (uint8_t)currentState;
         pkt.isEdgeTrigger = stateChanged;
@@ -1070,6 +1108,9 @@ String buildSensorSummaryText() {
 
   String ip = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString()
                                               : WiFi.softAPIP().toString();
+  uint8_t pIdx = (snap.presenceType <= PRESENCE_STATIONARY)
+                     ? (uint8_t)snap.presenceType
+                     : 0;
   char buf[340];
   snprintf(buf, sizeof(buf),
            "Node: %s (IP: %s) | State %d (%s) | Temp: %.1fC | Hum: %.1f%% | "
@@ -1077,7 +1118,7 @@ String buildSensorSummaryText() {
            "(%ucm) | Fan: %s | Sprinkler: %s | Buzzer: %s",
            deviceName, ip.c_str(), (int)snap.state, STATE_LABELS[snap.state],
            snap.temp, snap.humidity, snap.pressure, snap.tvoc, snap.eco2,
-           snap.flame ? "YES" : "Clear", snap.presence ? "Detected" : "None",
+           snap.flame ? "YES" : "Clear", PRESENCE_TYPE_LABEL[pIdx],
            snap.distance_cm, snap.fanOn ? "ON" : "OFF",
            snap.atomizerOn ? "ON" : "OFF", snap.buzzerOn ? "ON" : "OFF");
   return String(buf);
@@ -1270,7 +1311,11 @@ void publishTelemetryPacket(const TelemetryPacket &pkt) {
   doc["tvoc"] = pkt.tvoc;
   doc["eco2"] = pkt.eco2;
   doc["flame"] = pkt.flame ? 1 : 0;
+  uint8_t pIdx = (pkt.presenceType <= PRESENCE_STATIONARY)
+                     ? pkt.presenceType
+                     : 0;
   doc["presence"] = pkt.presence;
+  doc["presence_type"] = PRESENCE_TYPE_STR[pIdx];
   doc["distance_cm"] = pkt.distance_cm;
   doc["uptime_s"] = pkt.uptime_s;
 
@@ -1458,7 +1503,11 @@ void handleGetSensors() {
   doc["tvoc"] = snap.tvoc;
   doc["eco2"] = snap.eco2;
   doc["flame"] = snap.flame;
+  uint8_t pIdx = (snap.presenceType <= PRESENCE_STATIONARY)
+                     ? (uint8_t)snap.presenceType
+                     : 0;
   doc["presence"] = snap.presence;
+  doc["presence_type"] = PRESENCE_TYPE_STR[pIdx];
   doc["distance_cm"] = snap.distance_cm;
   doc["state"] = (uint8_t)snap.state;
   doc["fanOn"] = snap.fanOn;

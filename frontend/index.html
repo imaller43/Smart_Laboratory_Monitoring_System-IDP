@@ -3,365 +3,700 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sensor Value - Real-time IoT Dashboard</title>
+  <meta name="description" content="Real-time IoT Smart Laboratory Safety Monitoring System — Environmental telemetry, sensor fusion safety states, historical analytics, and fleet monitoring.">
+  <title>Smart Laboratory Monitoring System</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <!-- FontAwesome Icons -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <!-- Chart.js CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <!-- Paho MQTT client (for live broker connections) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- FontAwesome Icons (pinned 6.4.0) -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
+
+  <!-- Chart.js (pinned 4.4.7 UMD) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+
+  <!-- SheetJS (pinned 0.18.5 for .xlsx Excel export) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
+
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="dark-theme">
-  <div class="dashboard-container">
-    <!-- Top Header -->
-    <header class="dashboard-header">
+  <!-- Sticky / Locked Top Header -->
+  <header class="dashboard-header" id="dashboardHeader">
+    <div class="header-inner">
       <div class="header-left">
         <div class="brand-title">
-          <i class="fa-solid fa-chart-line brand-icon"></i>
-          <h1>Sensor Value</h1>
+          <img src="favicon.png" alt="" class="brand-logo" width="28" height="28">
+          <h1>Smart Laboratory Monitoring System</h1>
         </div>
-        <div class="connection-badges">
-          <span class="badge badge-mqtt" id="mqttStatusBadge">
+        <div class="connection-badges" aria-label="Backend connection status">
+          <span class="badge connecting" id="mqttStatusBadge" title="MQTT Broker & Live Telemetry Stream">
             <span class="status-dot"></span>
-            <span class="status-text">MQTT Connected</span>
+            <span class="status-text">MQTT Connecting</span>
           </span>
-          <span class="badge badge-db" id="dbStatusBadge">
+          <span class="badge connecting" id="dbStatusBadge" title="InfluxDB Time-Series Database">
             <span class="status-dot"></span>
-            <span class="status-text">DB Connected</span>
+            <span class="status-text">DB Connecting</span>
           </span>
         </div>
       </div>
 
       <div class="header-right">
-        <!-- Live Timestamp -->
-        <div class="timestamp-display" id="liveTimestamp">
-          Thursday, September 24, 2026 | 5:56:46 PM
-        </div>
+        <!-- Live Date & Time -->
+        <div class="timestamp-display" id="liveTimestamp" aria-live="off">--</div>
 
         <div class="header-controls">
-          <!-- Notification Bell -->
-          <button class="icon-btn" id="notificationsBtn" title="Alerts & Notifications">
-            <i class="fa-regular fa-bell"></i>
-            <span class="notification-indicator"></span>
+          <!-- Export Data (.xlsx) -->
+          <button type="button" class="pill-btn export-btn" id="exportBtn" title="Export historical telemetry to Excel (.xlsx)" aria-label="Export data to Excel">
+            <i class="fa-solid fa-file-excel" aria-hidden="true"></i>
+            <span>Export Data</span>
           </button>
 
-          <!-- Time Range Selector -->
-          <div class="dropdown-container">
-            <button class="dropdown-btn" id="timeRangeBtn">
-              <i class="fa-regular fa-clock"></i>
-              <span id="selectedRangeText">Past 1h</span>
-              <i class="fa-solid fa-chevron-down caret-icon"></i>
+          <!-- Alerts & Notification Status Drawer Trigger (Read-Only, Always-On) -->
+          <button type="button" class="icon-btn" id="notificationsBtn" title="Safety Alerts & Notification Status" aria-label="Open Safety Alerts drawer" aria-expanded="false" aria-controls="alertsDrawer">
+            <i class="fa-regular fa-bell" aria-hidden="true"></i>
+            <span class="notification-indicator hidden" id="notificationDot"></span>
+          </button>
+
+          <!-- Dark / Light Theme Toggle -->
+          <button type="button" class="icon-btn" id="themeToggleBtn" title="Switch Dark / Light Theme" aria-label="Toggle Dark and Light theme">
+            <i class="fa-regular fa-sun" id="themeIcon" aria-hidden="true"></i>
+          </button>
+
+          <!-- Profile / Clerk Admin Auth -->
+          <div class="profile-menu-container">
+            <button type="button" class="profile-pill-btn" id="profileBtn" title="Account & Role" aria-label="Account profile menu" aria-expanded="false" aria-controls="profilePopover">
+              <span class="profile-avatar" id="profileAvatar">
+                <i class="fa-regular fa-user" aria-hidden="true"></i>
+              </span>
+              <span class="profile-role-text" id="profileRoleText">Guest</span>
+              <i class="fa-solid fa-chevron-down caret-icon" aria-hidden="true"></i>
             </button>
-            <div class="dropdown-menu" id="timeRangeMenu">
-              <div class="dropdown-item active" data-range="1h">Past 1h</div>
-              <div class="dropdown-item" data-range="6h">Past 6h</div>
-              <div class="dropdown-item" data-range="24h">Past 24h</div>
-              <div class="dropdown-item" data-range="7d">Past 7d</div>
+
+            <div class="profile-popover" id="profilePopover" role="menu" aria-hidden="true">
+              <div class="popover-header">
+                <div class="popover-user-name" id="popoverUserName">Guest Viewer</div>
+                <div class="popover-user-sub" id="popoverUserSub">Read-only monitoring access</div>
+                <span class="role-badge role-guest" id="popoverRoleBadge">GUEST</span>
+              </div>
+              <div class="popover-body" id="popoverActions">
+                <!-- Populated dynamically by admin.js -->
+              </div>
             </div>
-          </div>
-
-          <!-- Theme Toggle (Light / Dark) -->
-          <button class="icon-btn" id="themeToggleBtn" title="Toggle Theme">
-            <i class="fa-regular fa-sun" id="themeIcon"></i>
-          </button>
-
-          <!-- Simulation / Live Mode Toggle -->
-          <button class="pill-btn" id="modeToggleBtn" title="Toggle Live Simulation / Real Broker">
-            <i class="fa-solid fa-satellite-dish"></i>
-            <span id="modeLabel">SIMULATED</span>
-          </button>
-
-          <!-- Settings / Broker Config Modal Trigger -->
-          <button class="icon-btn" id="settingsBtn" title="MQTT Settings">
-            <i class="fa-solid fa-gear"></i>
-          </button>
-
-          <!-- User Avatar -->
-          <div class="user-avatar" title="Admin User">
-            <i class="fa-regular fa-user"></i>
           </div>
         </div>
       </div>
-    </header>
+    </div>
+  </header>
 
-    <!-- Sub-header Room Selection Tabs -->
-    <nav class="room-nav">
-      <button class="room-tab active" data-room="design">DESIGN ROOM</button>
-      <button class="room-tab" data-room="room2">ROOM 2</button>
-      <button class="room-tab" data-room="room3">ROOM 3</button>
-    </nav>
+  <main class="dashboard-container">
+    <!-- Multi-Room / Device Tab Navigation -->
+    <section class="room-bar-section" aria-label="Monitored rooms and devices">
+      <div class="room-nav-wrapper">
+        <nav class="room-nav" id="roomNav" role="tablist" aria-label="Laboratory Rooms">
+          <!-- Populated dynamically from /api/rooms -->
+        </nav>
+        <button type="button" class="add-room-btn hidden" id="addRoomBtn" title="Add a new room / ESP32 device tab">
+          <i class="fa-solid fa-plus" aria-hidden="true"></i>
+          <span>Add Room</span>
+        </button>
+      </div>
 
-    <!-- GPIO Control Switches Section -->
-    <section class="dashboard-section gpio-section">
-      <h2 class="section-title">GPIO CONTROL SWITCHES</h2>
-      <div class="gpio-grid">
-        <!-- Switch 1: FAN -->
-        <div class="gpio-card">
-          <span class="gpio-label">FAN</span>
-          <div class="toggle-switch-wrapper">
-            <label class="toggle-switch">
-              <input type="checkbox" id="switchFan">
-              <span class="toggle-slider">
-                <span class="toggle-status-text">OFF</span>
-              </span>
-            </label>
+      <!-- Active Node Metadata Strip -->
+      <div class="node-meta-bar" id="nodeMetaBar">
+        <div class="node-meta-group">
+          <span class="meta-chip" id="metaNodeId" title="ESP32 Device Name">
+            <i class="fa-solid fa-microchip" aria-hidden="true"></i>
+            <span>--</span>
+          </span>
+          <span class="meta-chip meta-status-unknown" id="metaOnlineChip">
+            <span class="meta-dot"></span>
+            <span>Checking...</span>
+          </span>
+          <span class="meta-chip" id="metaRouteChip" title="Telemetry transport path">
+            <i class="fa-solid fa-wifi" aria-hidden="true"></i>
+            <span>Wi-Fi MQTT</span>
+          </span>
+          <span class="meta-chip" id="metaCadenceChip" title="Firmware publishing mode">
+            <i class="fa-regular fa-clock" aria-hidden="true"></i>
+            <span>Awaiting Data</span>
+          </span>
+        </div>
+        <div class="node-meta-group node-meta-right">
+          <span class="meta-text" id="metaUptime">Uptime: --</span>
+          <span class="meta-divider" aria-hidden="true">&bull;</span>
+          <span class="meta-text" id="metaLastUpdate">Last update: --</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Safety State Banner & Read-Only Actuator Status Indicators -->
+    <section class="dashboard-section safety-section" aria-label="Safety state and actuator indicators">
+      <div class="safety-banner state-unknown" id="safetyBanner" role="status" aria-live="polite">
+        <div class="safety-banner-left">
+          <div class="safety-state-icon" id="safetyStateIcon">
+            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+          </div>
+          <div class="safety-state-info">
+            <div class="safety-state-kicker">EDGE SENSOR FUSION SAFETY STATE</div>
+            <div class="safety-state-title" id="safetyStateTitle">AWAITING TELEMETRY</div>
+            <div class="safety-state-desc" id="safetyStateDesc">Connecting to live telemetry stream for this device...</div>
           </div>
         </div>
-
-        <!-- Switch 2: INTERRUPT -->
-        <div class="gpio-card">
-          <span class="gpio-label">INTERRUPT</span>
-          <div class="toggle-switch-wrapper">
-            <label class="toggle-switch">
-              <input type="checkbox" id="switchInterrupt">
-              <span class="toggle-slider">
-                <span class="toggle-status-text">OFF</span>
-              </span>
-            </label>
+        <div class="safety-banner-right">
+          <span class="safety-code-pill" id="safetyCodePill">STATE --</span>
+          <div class="live-pill inactive" id="liveStreamPill">
+            <span id="liveStreamText">WAITING</span>
+            <span class="live-pulse"></span>
           </div>
         </div>
+      </div>
 
-        <!-- Switch 3: LIGHT -->
-        <div class="gpio-card">
-          <span class="gpio-label">LIGHT</span>
-          <div class="toggle-switch-wrapper">
-            <label class="toggle-switch">
-              <input type="checkbox" id="switchLight">
-              <span class="toggle-slider">
-                <span class="toggle-status-text">OFF</span>
-              </span>
-            </label>
+      <div class="actuators-block">
+        <div class="section-header-row">
+          <h2 class="section-title">ACTUATOR STATUS INDICATORS</h2>
+          <span class="section-hint">
+            <i class="fa-solid fa-lock" aria-hidden="true"></i>
+            Read-only &middot; Deterministic ESP32 Edge Fail-Safe Rules
+          </span>
+        </div>
+
+        <div class="actuator-grid">
+          <!-- Exhaust Fan -->
+          <div class="actuator-card" id="actuatorFanCard">
+            <div class="actuator-icon-wrap" id="actuatorFanIcon">
+              <i class="fa-solid fa-fan" aria-hidden="true"></i>
+            </div>
+            <div class="actuator-details">
+              <div class="actuator-name">EXHAUST FAN</div>
+              <div class="actuator-state-pill state-off" id="actuatorFanState">--</div>
+              <div class="actuator-rule">ON in States 1 &amp; 2 &middot; Forced OFF in Fire</div>
+            </div>
+          </div>
+
+          <!-- Sprinkler / Ultrasonic Atomizer -->
+          <div class="actuator-card" id="actuatorSprinklerCard">
+            <div class="actuator-icon-wrap" id="actuatorSprinklerIcon">
+              <i class="fa-solid fa-droplet" aria-hidden="true"></i>
+            </div>
+            <div class="actuator-details">
+              <div class="actuator-name">SPRINKLER / ATOMIZER</div>
+              <div class="actuator-state-pill state-off" id="actuatorSprinklerState">--</div>
+              <div class="actuator-rule">ON in State 3 Confirmed Fire Only</div>
+            </div>
+          </div>
+
+          <!-- Active Buzzer -->
+          <div class="actuator-card" id="actuatorBuzzerCard">
+            <div class="actuator-icon-wrap" id="actuatorBuzzerIcon">
+              <i class="fa-solid fa-bullhorn" aria-hidden="true"></i>
+            </div>
+            <div class="actuator-details">
+              <div class="actuator-name">ACTIVE BUZZER</div>
+              <div class="actuator-state-pill state-off" id="actuatorBuzzerState">--</div>
+              <div class="actuator-rule">2x/2s (Warn) &middot; 2x/1s (Crit) &middot; Solid (Fire)</div>
+            </div>
+          </div>
+
+          <!-- ARGB LED (WS2812B) -->
+          <div class="actuator-card" id="actuatorLedCard">
+            <div class="actuator-icon-wrap led-preview-wrap" id="actuatorLedIcon">
+              <span class="led-orb led-standby" id="actuatorLedOrb"></span>
+            </div>
+            <div class="actuator-details">
+              <div class="actuator-name">ARGB LED (WS2812B)</div>
+              <div class="actuator-state-pill state-off" id="actuatorLedState">--</div>
+              <div class="actuator-rule">Green &middot; Yellow &middot; Flash Red &middot; Blue</div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Gauges Row -->
-    <section class="dashboard-section gauges-section">
-      <div class="gauges-grid">
-        <!-- Gauge 1: Humidity -->
-        <div class="metric-card gauge-card" id="humidityCard">
-          <div class="metric-card-header">
-            <div class="metric-name">
-              <span class="dot-indicator dot-humidity"></span>
-              <span>HUMIDITY</span>
-            </div>
-            <div class="live-pill">
-              <span>LIVE</span>
-              <span class="live-pulse"></span>
-            </div>
-          </div>
-          <div class="gauge-display">
-            <div class="gauge-svg-container" id="humidityGaugeContainer">
-              <!-- SVG Gauge dynamically rendered -->
-            </div>
-            <div class="gauge-value" id="humidityValue">50.00 %</div>
-          </div>
-        </div>
+    <!-- Live Real-Time Sensors Section (WebSocket /ws/telemetry + /api/latest) -->
+    <section class="dashboard-section sensors-section" aria-label="Real-time sensor gauges and detectors">
+      <div class="section-header-row">
+        <h2 class="section-title">REAL-TIME SENSOR READINGS</h2>
+        <span class="section-hint">Live WebSocket Telemetry &middot; Dynamic Threshold Coloring</span>
+      </div>
 
-        <!-- Gauge 2: Temperature -->
-        <div class="metric-card gauge-card" id="temperatureCard">
+      <!-- 5 Semi-Circular Gauges Row -->
+      <div class="gauges-grid">
+        <!-- Temperature -->
+        <div class="metric-card gauge-card" id="gaugeCard-temp" data-sensor="temp">
           <div class="metric-card-header">
             <div class="metric-name">
               <span class="dot-indicator dot-temp"></span>
               <span>TEMPERATURE</span>
             </div>
-            <div class="live-pill">
-              <span>LIVE</span>
-              <span class="live-pulse"></span>
-            </div>
+            <span class="threshold-pill level-unknown" id="threshold-temp">--</span>
           </div>
           <div class="gauge-display">
-            <div class="gauge-svg-container" id="temperatureGaugeContainer">
-              <!-- SVG Gauge dynamically rendered -->
-            </div>
-            <div class="gauge-value" id="temperatureValue">20.20 °C</div>
+            <div class="gauge-svg-container" id="gaugeContainer-temp"></div>
+            <div class="gauge-value" id="value-temp">-- &deg;C</div>
+            <div class="gauge-sub">BME280 &middot; Warn &gt;32&deg;C &middot; Fire &gt;45&deg;C</div>
           </div>
         </div>
 
-        <!-- Gauge 3: Light Density -->
-        <div class="metric-card gauge-card" id="lightDensityCard">
+        <!-- Humidity -->
+        <div class="metric-card gauge-card" id="gaugeCard-humidity" data-sensor="humidity">
           <div class="metric-card-header">
             <div class="metric-name">
-              <span class="dot-indicator dot-light"></span>
-              <span>LIGHT DENSITY</span>
+              <span class="dot-indicator dot-humidity"></span>
+              <span>HUMIDITY</span>
             </div>
-            <div class="live-pill">
-              <span>LIVE</span>
-              <span class="live-pulse"></span>
-            </div>
+            <span class="threshold-pill level-unknown" id="threshold-humidity">--</span>
           </div>
           <div class="gauge-display">
-            <div class="gauge-svg-container" id="lightGaugeContainer">
-              <!-- SVG Gauge dynamically rendered -->
+            <div class="gauge-svg-container" id="gaugeContainer-humidity"></div>
+            <div class="gauge-value" id="value-humidity">-- %</div>
+            <div class="gauge-sub">BME280 &middot; Optimal 30&ndash;70%</div>
+          </div>
+        </div>
+
+        <!-- Barometric Pressure -->
+        <div class="metric-card gauge-card" id="gaugeCard-pressure" data-sensor="pressure">
+          <div class="metric-card-header">
+            <div class="metric-name">
+              <span class="dot-indicator dot-pressure"></span>
+              <span>PRESSURE</span>
             </div>
-            <div class="gauge-value" id="lightValue">275.56 LPD</div>
+            <span class="threshold-pill level-unknown" id="threshold-pressure">--</span>
+          </div>
+          <div class="gauge-display">
+            <div class="gauge-svg-container" id="gaugeContainer-pressure"></div>
+            <div class="gauge-value" id="value-pressure">-- hPa</div>
+            <div class="gauge-sub">BME280 &middot; Normal 995&ndash;1025 hPa</div>
+          </div>
+        </div>
+
+        <!-- TVOC -->
+        <div class="metric-card gauge-card" id="gaugeCard-tvoc" data-sensor="tvoc">
+          <div class="metric-card-header">
+            <div class="metric-name">
+              <span class="dot-indicator dot-tvoc"></span>
+              <span>TVOC (TOXIC GAS)</span>
+            </div>
+            <span class="threshold-pill level-unknown" id="threshold-tvoc">--</span>
+          </div>
+          <div class="gauge-display">
+            <div class="gauge-svg-container" id="gaugeContainer-tvoc"></div>
+            <div class="gauge-value" id="value-tvoc">-- ppb</div>
+            <div class="gauge-sub">SGP30 &middot; Warn &gt;500 &middot; Crit &gt;1500</div>
+          </div>
+        </div>
+
+        <!-- eCO2 -->
+        <div class="metric-card gauge-card" id="gaugeCard-eco2" data-sensor="eco2">
+          <div class="metric-card-header">
+            <div class="metric-name">
+              <span class="dot-indicator dot-eco2"></span>
+              <span>eCO2</span>
+            </div>
+            <span class="threshold-pill level-unknown" id="threshold-eco2">--</span>
+          </div>
+          <div class="gauge-display">
+            <div class="gauge-svg-container" id="gaugeContainer-eco2"></div>
+            <div class="gauge-value" id="value-eco2">-- ppm</div>
+            <div class="gauge-sub">SGP30 &middot; Good &lt;1000 &middot; High &gt;2000</div>
           </div>
         </div>
       </div>
-    </section>
 
-    <!-- Data Tables Row -->
-    <section class="dashboard-section tables-section">
-      <div class="tables-grid">
-        <!-- Table 1: Humidity Log -->
-        <div class="metric-card table-card">
-          <div class="table-header-title">
-            <span class="dot-indicator dot-humidity"></span>
-            <span>HUMIDITY</span>
+      <!-- 2 Digital / Radar Value Cards Row -->
+      <div class="detectors-grid">
+        <!-- IR Flame Sensor Value Card -->
+        <div class="metric-card detector-card" id="detectorCard-flame">
+          <div class="metric-card-header">
+            <div class="metric-name">
+              <span class="dot-indicator dot-flame"></span>
+              <span>IR FLAME SENSOR</span>
+            </div>
+            <span class="threshold-pill level-unknown" id="threshold-flame">--</span>
           </div>
-          <div class="table-wrapper">
-            <table class="sensor-table">
-              <thead>
-                <tr>
-                  <th class="col-time">Time</th>
-                  <th class="col-val col-humidity">%</th>
-                </tr>
-              </thead>
-              <tbody id="humidityTableBody">
-                <!-- Dynamically populated rows -->
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Table 2: Temperature Log -->
-        <div class="metric-card table-card">
-          <div class="table-header-title">
-            <span class="dot-indicator dot-temp"></span>
-            <span>TEMPERATURE</span>
-          </div>
-          <div class="table-wrapper">
-            <table class="sensor-table">
-              <thead>
-                <tr>
-                  <th class="col-time">Time</th>
-                  <th class="col-val col-temp">°C</th>
-                </tr>
-              </thead>
-              <tbody id="temperatureTableBody">
-                <!-- Dynamically populated rows -->
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Table 3: Light Density Log -->
-        <div class="metric-card table-card">
-          <div class="table-header-title">
-            <span class="dot-indicator dot-light"></span>
-            <span>LIGHT DENSITY</span>
-          </div>
-          <div class="table-wrapper">
-            <table class="sensor-table">
-              <thead>
-                <tr>
-                  <th class="col-time">Time</th>
-                  <th class="col-val col-light">LPD</th>
-                </tr>
-              </thead>
-              <tbody id="lightTableBody">
-                <!-- Dynamically populated rows -->
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Charts Row 1: Real-time dual & single charts -->
-    <section class="dashboard-section charts-section">
-      <div class="charts-grid-two">
-        <!-- Dual Axis: Humidity & Temperature -->
-        <div class="metric-card chart-card">
-          <div class="chart-header">
-            <div class="chart-dual-titles">
-              <span class="chart-title-left">HUMIDITY</span>
-              <span class="chart-title-right">TEMPERATURE</span>
+          <div class="detector-body">
+            <div class="detector-icon-circle flame-idle" id="flameIconCircle">
+              <i class="fa-solid fa-fire-flame-curved" aria-hidden="true"></i>
+            </div>
+            <div class="detector-readout">
+              <div class="detector-primary-val" id="flameStatusText">--</div>
+              <div class="detector-sub-val" id="flameSubText">Optical fire detection (GPIO 4 ISR) &middot; Raw: --</div>
             </div>
           </div>
-          <div class="chart-container">
-            <canvas id="dualSensorChart"></canvas>
-          </div>
         </div>
 
-        <!-- Light Density Real-time Chart -->
-        <div class="metric-card chart-card">
-          <div class="chart-header">
-            <span class="chart-title-single">LIGHT DENSITY</span>
+        <!-- HLK-LD2410C mmWave Radar Presence + Target Distance Card -->
+        <div class="metric-card detector-card" id="detectorCard-radar">
+          <div class="metric-card-header">
+            <div class="metric-name">
+              <span class="dot-indicator dot-radar"></span>
+              <span>mmWAVE RADAR PRESENCE &amp; DISTANCE</span>
+            </div>
+            <span class="threshold-pill level-unknown" id="threshold-radar">--</span>
           </div>
-          <div class="chart-container">
-            <canvas id="lightDensityChart"></canvas>
+          <div class="detector-body radar-body">
+            <div class="detector-icon-circle radar-idle" id="radarIconCircle">
+              <i class="fa-solid fa-person-rays" aria-hidden="true"></i>
+            </div>
+            <div class="detector-readout radar-readout">
+              <div class="radar-top-line">
+                <span class="detector-primary-val" id="radarPresenceText">--</span>
+                <span class="radar-distance-val" id="radarDistanceText">-- cm</span>
+              </div>
+              <div class="radar-bar-track" aria-label="Target distance scale 0 to 600 cm">
+                <div class="radar-bar-fill" id="radarDistanceBar" style="width: 0%;"></div>
+              </div>
+              <div class="radar-bar-labels">
+                <span>0 cm</span>
+                <span id="radarSubText">HLK-LD2410C 24 GHz &middot; None / Moving / Stationary</span>
+                <span>600 cm</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Charts Row 2: Full-width Mean Hourly Data -->
-    <section class="dashboard-section full-chart-section">
-      <div class="metric-card chart-card full-width">
-        <div class="chart-header">
-          <span class="chart-title-single">MEAN HOURLY DATA</span>
+    <!-- Historical Line Graph Section (REST API /api/history) -->
+    <section class="dashboard-section chart-section" aria-label="Historical sensor line graph">
+      <div class="metric-card panel-card">
+        <div class="panel-top-bar">
+          <div class="panel-title-group">
+            <h2 class="section-title panel-title">
+              <i class="fa-solid fa-chart-line" aria-hidden="true"></i>
+              HISTORICAL SENSOR LINE GRAPH
+            </h2>
+            <span class="panel-meta-pill" id="chartMetaPill">Loading...</span>
+          </div>
+
+          <div class="panel-actions-group">
+            <!-- Compare Mode Toggle -->
+            <button type="button" class="toggle-chip-btn" id="chartCompareBtn" aria-pressed="false" title="Compare multiple sensors on the same chart">
+              <i class="fa-solid fa-layer-group" aria-hidden="true"></i>
+              <span>Compare</span>
+            </button>
+
+            <!-- Independent Time Range Selector (15m, 1H, 6H, 24H) -->
+            <div class="segmented-control" id="chartRangeGroup" role="group" aria-label="Graph time range">
+              <button type="button" class="seg-btn" data-range="15m">15m</button>
+              <button type="button" class="seg-btn active" data-range="1h">1H</button>
+              <button type="button" class="seg-btn" data-range="6h">6H</button>
+              <button type="button" class="seg-btn" data-range="24h">24H</button>
+            </div>
+
+            <button type="button" class="icon-btn icon-btn-sm" id="chartRefreshBtn" title="Refresh graph data" aria-label="Refresh graph data">
+              <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
+            </button>
+          </div>
         </div>
-        <div class="chart-container-large">
-          <canvas id="meanHourlyChart"></canvas>
+
+        <!-- Sensor Choice Chips on top of Graph -->
+        <div class="sensor-selector-bar">
+          <div class="sensor-chips" id="chartSensorChips" role="group" aria-label="Select graph sensor">
+            <!-- Populated by charts.js (default: Temperature) -->
+          </div>
+          <span class="compare-hint hidden" id="chartCompareHint"></span>
+        </div>
+
+        <!-- Line Chart Canvas with Moving Crosshair Ruler -->
+        <div class="chart-stage">
+          <div class="chart-container-main">
+            <canvas id="historicalLineChart"></canvas>
+          </div>
+          <div class="panel-overlay hidden" id="chartOverlay">
+            <i class="fa-solid fa-chart-area" aria-hidden="true"></i>
+            <span id="chartOverlayText">No historical records for this time range yet.</span>
+          </div>
         </div>
       </div>
     </section>
-  </div>
 
-  <!-- Modal for MQTT / Broker Configuration -->
-  <div class="modal-overlay" id="settingsModal">
+    <!-- Historical Data Table Section (REST API /api/history) -->
+    <section class="dashboard-section table-section" aria-label="Historical sensor readings table">
+      <div class="metric-card panel-card">
+        <div class="panel-top-bar">
+          <div class="panel-title-group">
+            <h2 class="section-title panel-title">
+              <i class="fa-solid fa-table-list" aria-hidden="true"></i>
+              HISTORICAL SENSOR DATA TABLE
+            </h2>
+            <span class="panel-meta-pill" id="tableMetaPill">Loading...</span>
+          </div>
+
+          <div class="panel-actions-group">
+            <!-- Compare Multiple Columns Toggle -->
+            <button type="button" class="toggle-chip-btn" id="tableCompareBtn" aria-pressed="false" title="Compare multiple sensor columns side by side">
+              <i class="fa-solid fa-columns" aria-hidden="true"></i>
+              <span>Compare</span>
+            </button>
+
+            <button type="button" class="toggle-chip-btn hidden" id="tableSelectAllBtn" title="Show all sensor columns">
+              <span>All Sensors</span>
+            </button>
+
+            <!-- Sort Order -->
+            <button type="button" class="toggle-chip-btn" id="tableSortBtn" title="Toggle newest / oldest first">
+              <i class="fa-solid fa-arrow-down-wide-short" id="tableSortIcon" aria-hidden="true"></i>
+              <span id="tableSortLabel">Newest</span>
+            </button>
+
+            <!-- Independent Time Range Selector (15m, 1H, 6H, 24H) -->
+            <div class="segmented-control" id="tableRangeGroup" role="group" aria-label="Table time range">
+              <button type="button" class="seg-btn" data-range="15m">15m</button>
+              <button type="button" class="seg-btn active" data-range="1h">1H</button>
+              <button type="button" class="seg-btn" data-range="6h">6H</button>
+              <button type="button" class="seg-btn" data-range="24h">24H</button>
+            </div>
+
+            <button type="button" class="icon-btn icon-btn-sm" id="tableRefreshBtn" title="Refresh table data" aria-label="Refresh table data">
+              <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Sensor Choice Chips on top of Table -->
+        <div class="sensor-selector-bar">
+          <div class="sensor-chips" id="tableSensorChips" role="group" aria-label="Select table sensor columns">
+            <!-- Populated by table.js (default: Temperature) -->
+          </div>
+        </div>
+
+        <!-- Sticky-Header Data Table -->
+        <div class="table-stage">
+          <div class="table-wrapper" id="historyTableWrapper">
+            <table class="sensor-table" id="historyTable">
+              <thead id="historyTableHead"></thead>
+              <tbody id="historyTableBody"></tbody>
+            </table>
+          </div>
+          <div class="panel-overlay hidden" id="tableOverlay">
+            <i class="fa-solid fa-database" aria-hidden="true"></i>
+            <span id="tableOverlayText">No historical records for this time range yet.</span>
+          </div>
+        </div>
+
+        <!-- Table Pagination Footer -->
+        <div class="table-footer" id="tableFooter">
+          <div class="table-footer-left">
+            <label for="tablePageSize" class="page-size-label">Rows:</label>
+            <select id="tablePageSize" class="page-size-select">
+              <option value="25" selected>25</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+            <span class="table-range-info" id="tableRangeInfo">Showing 0 of 0</span>
+          </div>
+          <div class="table-pagination">
+            <button type="button" class="page-btn" id="tablePrevBtn" disabled>
+              <i class="fa-solid fa-chevron-left" aria-hidden="true"></i> Prev
+            </button>
+            <span class="page-indicator" id="tablePageIndicator">Page 1 / 1</span>
+            <button type="button" class="page-btn" id="tableNextBtn" disabled>
+              Next <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Export Data (.xlsx) Modal -->
+  <div class="modal-overlay" id="exportModal" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle" aria-hidden="true">
     <div class="modal-dialog">
       <div class="modal-header">
-        <h3><i class="fa-solid fa-network-wired"></i> IoT & MQTT Configuration</h3>
-        <button class="modal-close-btn" id="closeSettingsBtn">&times;</button>
+        <h3 id="exportModalTitle"><i class="fa-solid fa-file-excel" aria-hidden="true"></i> Export Telemetry to Excel (.xlsx)</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="exportModal" aria-label="Close export modal">&times;</button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc">Connect this frontend to your live MQTT broker over WebSockets (e.g. Mosquitto, EMQX, HiveMQ) or keep the mock simulator running.</p>
+        <p class="modal-desc">Choose the historical day range and device scope to download a formatted Excel workbook with sensor telemetry, summary statistics, and safety alerts.</p>
+
         <div class="form-group">
-          <label for="brokerHost">WebSocket Broker URL / Host:</label>
-          <input type="text" id="brokerHost" placeholder="broker.emqx.io or test.mosquitto.org" value="broker.emqx.io">
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="brokerPort">Port (WS/WSS):</label>
-            <input type="number" id="brokerPort" placeholder="8083 or 8084" value="8084">
+          <label>Day Range:</label>
+          <div class="export-range-grid" id="exportRangeGrid" role="radiogroup" aria-label="Export day range">
+            <button type="button" class="export-range-card active" data-export-range="24h">
+              <span class="export-range-title">Past 24H</span>
+              <span class="export-range-sub">5m avg</span>
+            </button>
+            <button type="button" class="export-range-card" data-export-range="3d">
+              <span class="export-range-title">Past 3 Days</span>
+              <span class="export-range-sub">15m avg</span>
+            </button>
+            <button type="button" class="export-range-card" data-export-range="5d">
+              <span class="export-range-title">Past 5 Days</span>
+              <span class="export-range-sub">20m avg</span>
+            </button>
+            <button type="button" class="export-range-card" data-export-range="7d">
+              <span class="export-range-title">Past 7 Days</span>
+              <span class="export-range-sub">30m avg</span>
+            </button>
+            <button type="button" class="export-range-card" data-export-range="30d">
+              <span class="export-range-title">Past 30 Days</span>
+              <span class="export-range-sub">2h avg</span>
+            </button>
           </div>
-          <div class="form-group">
-            <label for="brokerPath">Path:</label>
-            <input type="text" id="brokerPath" placeholder="/mqtt" value="/mqtt">
-          </div>
         </div>
+
         <div class="form-group">
-          <label for="brokerTopic">Sensor Topic Prefix:</label>
-          <input type="text" id="brokerTopic" placeholder="iot/room1/sensors" value="iot/room/sensors">
+          <label for="exportScopeSelect">Device / Room Scope:</label>
+          <select id="exportScopeSelect" class="form-select">
+            <option value="current">Current Active Room</option>
+            <option value="all">All Rooms / Fleet Telemetry</option>
+          </select>
         </div>
-        <div class="form-group">
-          <label for="gpioTopic">GPIO Command Topic:</label>
-          <input type="text" id="gpioTopic" placeholder="iot/room1/gpio" value="iot/room/gpio">
-        </div>
-        <div class="form-row">
-          <label class="checkbox-label">
-            <input type="checkbox" id="useSsl" checked> Use SSL/TLS (WSS)
-          </label>
-        </div>
+
+        <label class="checkbox-label">
+          <input type="checkbox" id="exportIncludeAlerts" checked>
+          <span>Include Safety Alerts sheet (States 1&ndash;4)</span>
+        </label>
+
+        <div class="inline-status hidden" id="exportStatusMsg"></div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-secondary" id="saveSimBtn">Use Mock Data Engine</button>
-        <button class="btn btn-primary" id="connectMqttBtn">Connect Live Broker</button>
+        <button type="button" class="btn btn-secondary" data-close-modal="exportModal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="confirmExportBtn">
+          <i class="fa-solid fa-download" aria-hidden="true"></i>
+          <span>Download .xlsx</span>
+        </button>
       </div>
     </div>
   </div>
 
-  <!-- Notification Toast Container -->
-  <div class="toast-container" id="toastContainer"></div>
+  <!-- Admin: Add / Edit Room Modal -->
+  <div class="modal-overlay" id="roomModal" role="dialog" aria-modal="true" aria-labelledby="roomModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-lg">
+      <div class="modal-header">
+        <h3 id="roomModalTitle"><i class="fa-solid fa-door-open" aria-hidden="true"></i> Add Room / ESP32 Device</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="roomModal" aria-label="Close room modal">&times;</button>
+      </div>
+      <form id="roomForm" novalidate>
+        <div class="modal-body">
+          <input type="hidden" id="roomEditId" value="">
 
-  <script src="app.js"></script>
+          <!-- Auto-Discovered Fleet Nodes -->
+          <div class="discovered-section" id="discoveredBoardsSection">
+            <div class="discovered-header">
+              <label>Auto-Discovered Fleet Devices (from MQTT / Node-RED)</label>
+              <button type="button" class="link-btn" id="refreshFleetBtn">
+                <i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Refresh
+              </button>
+            </div>
+            <div class="discovered-list" id="discoveredBoardsList">
+              <div class="discovered-empty">Loading discovered boards...</div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="roomNodeInput">Device Name / Node ID <span class="required-star">*</span></label>
+            <input type="text" id="roomNodeInput" placeholder="e.g. lab_main_s3 or lab_room2_s3" maxlength="48" required>
+            <span class="field-hint">Must match the <code>Device Name</code> configured in the ESP32 LittleFS <code>/iot</code> portal.</span>
+          </div>
+
+          <div class="form-group">
+            <label for="roomLabelInput">Room Display Label <span class="required-star">*</span></label>
+            <input type="text" id="roomLabelInput" placeholder="e.g. Chemistry Lab 2" maxlength="60" required>
+          </div>
+
+          <div class="form-group">
+            <label for="roomLocationInput">Location / Description (Optional)</label>
+            <input type="text" id="roomLocationInput" placeholder="e.g. Block B, Level 2 — Fume Hood Zone" maxlength="100">
+          </div>
+
+          <div class="inline-status hidden" id="roomFormError"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="roomModal">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="saveRoomBtn">
+            <i class="fa-solid fa-check" aria-hidden="true"></i>
+            <span id="saveRoomBtnText">Add Room</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Admin: Confirm Remove Room Modal -->
+  <div class="modal-overlay" id="deleteRoomModal" role="dialog" aria-modal="true" aria-labelledby="deleteRoomTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-sm">
+      <div class="modal-header">
+        <h3 id="deleteRoomTitle"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Remove Room Tab</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="deleteRoomModal" aria-label="Close confirm modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc" id="deleteRoomMessage">Are you sure you want to remove this room tab from the dashboard?</p>
+        <p class="modal-note"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> Historical sensor data stored in InfluxDB will remain safely preserved.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="deleteRoomModal">Cancel</button>
+        <button type="button" class="btn btn-danger" id="confirmDeleteRoomBtn">Remove Tab</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin: Remote OTA Trigger Modal -->
+  <div class="modal-overlay" id="otaModal" role="dialog" aria-modal="true" aria-labelledby="otaModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-sm">
+      <div class="modal-header">
+        <h3 id="otaModalTitle"><i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i> Trigger Remote GitHub OTA</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="otaModal" aria-label="Close OTA modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Instruct an ESP32 board to check GitHub for newer firmware &amp; LittleFS binaries. Enforces a strict <strong>STATE_NORMAL (State 0)</strong> safety interlock.</p>
+        <div class="form-group">
+          <label for="otaNodeSelect">Target Device:</label>
+          <select id="otaNodeSelect" class="form-select"></select>
+        </div>
+        <div class="inline-status hidden" id="otaStatusMsg"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="otaModal">Close</button>
+        <button type="button" class="btn btn-primary" id="confirmOtaBtn">Trigger OTA</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Slide-Over Safety Alerts & Notification Status Drawer (Read-Only, Always-On) -->
+  <div class="drawer-backdrop" id="alertsBackdrop" aria-hidden="true"></div>
+  <aside class="alerts-drawer" id="alertsDrawer" role="dialog" aria-modal="true" aria-labelledby="alertsDrawerTitle" aria-hidden="true">
+    <div class="drawer-header">
+      <h3 id="alertsDrawerTitle"><i class="fa-solid fa-bell" aria-hidden="true"></i> Safety Alerts &amp; Status</h3>
+      <button type="button" class="modal-close-btn" id="closeAlertsDrawerBtn" aria-label="Close alerts drawer">&times;</button>
+    </div>
+
+    <div class="drawer-status-card">
+      <div class="drawer-status-row">
+        <span class="drawer-status-label">
+          <i class="fa-brands fa-telegram" aria-hidden="true"></i>
+          Telegram Fleet Bot
+        </span>
+        <span class="channel-pill pill-neutral" id="drawerTelegramStatus">Checking...</span>
+      </div>
+      <div class="drawer-status-note">
+        Always-on Report-by-Exception (RBE): dispatches automatically on state transitions only (no burst spam).
+      </div>
+    </div>
+
+    <div class="drawer-toolbar">
+      <div class="segmented-control segmented-sm" id="alertsScopeGroup" role="group" aria-label="Alerts filter">
+        <button type="button" class="seg-btn active" data-alerts-scope="all">All Rooms</button>
+        <button type="button" class="seg-btn" data-alerts-scope="current">Active Room</button>
+      </div>
+      <button type="button" class="icon-btn icon-btn-sm" id="refreshAlertsBtn" title="Refresh recent alerts" aria-label="Refresh recent alerts">
+        <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <div class="drawer-body" id="alertsListContainer">
+      <div class="alerts-empty">Loading recent safety alerts...</div>
+    </div>
+  </aside>
+
+  <!-- Deduplicated, Capped Toast Container -->
+  <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
+
+  <!-- Application Entry Module -->
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

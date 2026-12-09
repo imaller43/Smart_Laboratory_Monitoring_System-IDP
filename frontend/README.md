@@ -1,168 +1,165 @@
-# Sensor Value - Real-Time IoT Dashboard
+# Smart Laboratory Monitoring System — Web Frontend
 
-A sleek, responsive, and dark-themed IoT monitoring and control web dashboard built with standard **HTML5**, **CSS3**, and **JavaScript (ES6+)**.
+Real-time IoT web dashboard for the **Smart Laboratory Safety Monitoring System (IDP)** built with **modular Vanilla HTML5, CSS3, and ES6 JavaScript** (zero build step, zero local Node.js installation required) and designed for direct deployment on **Netlify**.
 
----
-
-## 📸 Overview & Features
-
-- **Live Environmental Gauges**:
-  - **Humidity (%)**: Semi-circular gauge with color gradient arc, live pulsing indicator, and dynamic needle.
-  - **Temperature (°C)**: Semi-circular gauge showing ambient temperature in degrees Celsius.
-  - **Light Density (LPD)**: Wide-range luminous intensity meter (0–3000 LPD).
-- **Interactive GPIO Remote Switches**:
-  - Control hardware relays or pins for **FAN**, **INTERRUPT**, and **LIGHT** with real-time feedback and state sync.
-- **Real-Time Data Logs**:
-  - Live tabular logs for Humidity, Temperature, and Light Density with timestamps and color-coded headers.
-- **Dual-Axis & Area Charts (Chart.js)**:
-  - Dual-Axis line chart for simultaneous tracking of Humidity (%) and Temperature (°C).
-  - Area curve for real-time Light Density.
-  - Full-width Mean Hourly Data chart showing 24/48-hour cyclical diurnals.
-- **Dual-Mode Telemetry Engine**:
-  - **Internal Simulation Engine**: Realistic random-walk data generator running out of the box with zero external dependencies.
-  - **Live MQTT over WebSockets**: Seamlessly connect to public brokers (e.g., `broker.emqx.io`, `test.mosquitto.org`) or your local Mosquitto/HiveMQ broker.
-- **Multi-Room Support**:
-  - Switch between `DESIGN ROOM`, `ROOM 2`, and `ROOM 3`.
-- **Theme Toggler**:
-  - High-contrast Cyberpunk / Dark Slate theme and clean Light theme.
+Connects directly to the decoupled cloud backend (`https://lab-api.ikmaliman.my` — Eclipse Mosquitto 2.0 + Node-RED 4.0 + InfluxDB v2.7 + Cloudflare Tunnel). See [`../backend/README.md`](../backend/README.md), [`../docs/BluePrint.md`](../docs/BluePrint.md), and [`../docs/firmware.md`](../docs/firmware.md) for full system specifications.
 
 ---
 
-## 🚀 Quick Start
+## Features
 
-### Option 1: Direct File Open
-Simply double-click `index.html` or open it directly in any modern browser (Chrome, Edge, Firefox, Safari).
+- **Locked Sticky Top Header:** Always visible on scroll with live **MQTT** and **DB** connection badges, live date & time, **Export Data (`.xlsx`)**, **Safety Alerts** drawer button, **Dark / Light Mode** toggle, and **Profile (Guest / Clerk Admin)** menu.
+- **Two User Profiles (Guest & Admin via Clerk):**
+  - **Guest (Default — No Login Required):** Open the dashboard link directly to monitor all configured room tabs, live sensors, actuators, historical graphs/tables (including Compare mode), Excel exports, and recent safety alerts.
+  - **Admin (Authenticated via Clerk):** Sign in through the Header Profile menu (`@clerk/clerk-js@5`). Verified server-side by Node-RED via RS256 JWKS (`Authorization: Bearer <token>`). Admins can **add, rename, and remove room/device tabs** (synced globally across all Guest browsers via Node-RED persistent storage) and optionally **trigger Remote GitHub OTA** (subject to `STATE_NORMAL` safety interlock).
+- **Scalable Multi-Room / Device Tabs:**
+  - Auto-discovers online/offline ESP32 boards from Node-RED's `esp32_fleet` registry (`GET /api/health`) — or supports manual pre-registration by `Device Name` (`<node>`).
+  - Displays live node metadata: online status, Wi-Fi MQTT vs. **433 MHz LoRa fallback** (`via` & `lora_rssi` dBm), publishing cadence (`3 min periodic` vs. `1 Hz emergency burst`), uptime, and last update timestamp (MYT).
+- **Sensor Fusion Safety State Banner (`0–4`) & Read-Only Actuator Indicators:**
+  - Displays live state (`NORMAL`, `WARNING`, `CRITICAL`, `EMERGENCY`, `SENSOR GLITCH`).
+  - Read-only indicators for **Exhaust Fan**, **Sprinkler / Ultrasonic Atomizer**, **Active Buzzer**, and **ARGB LED (WS2812B)** — deterministically controlled by edge C++ fail-safe rules on the ESP32-S3.
+- **Real-Time Sensor Presentation (Live WebSocket `/ws/telemetry` + `/api/latest`):**
+  - **5 Theme-Aware Semi-Circular SVG Gauges** with dynamic threshold coloring: Temperature (`°C`), Humidity (`%`), Pressure (`hPa`), TVOC (`ppb`), and eCO2 (`ppm`).
+  - **2 Live Detection Cards:** **IR Flame Sensor** (`CLEAR` / `DETECTED` / `GLITCH`) and **HLK-LD2410C mmWave Radar** (`presence_type`: `none` / `moving` / `stationary` + target distance bar `0–600 cm`).
+- **Interactive Historical Line Graph (`GET /api/history`):**
+  - Default sensor: **Temperature (`°C`)**, selectable across all 7 sensors via color-coded chips.
+  - **Compare Mode:** Overlay up to **3 sensors** simultaneously (automatic Dual Y-Axis for 2 sensors; normalized `0–100%` range for 3 sensors with true physical values in tooltips).
+  - **Moving Vertical Cursor Line / Ruler (Crosshair):** Tracks mouse/touch across the plot with highlighted intersection dots and a live X-axis timestamp tag.
+  - Independent Time Range: **`15m`**, **`1H`** *(default)*, **`6H`**, **`24H`**.
+- **Historical Data Table (`GET /api/history`):**
+  - Default column: **Temperature (`°C`)**, with selectable sensor chips, **Compare** multi-column toggle, and **All Sensors** shortcut.
+  - Independent Time Range: **`15m`**, **`1H`** *(default)*, **`6H`**, **`24H`**, sticky header, newest/oldest sort, threshold-colored badges, and pagination (`25 / 50 / 100` rows).
+- **Excel (`.xlsx`) Export (SheetJS):**
+  - Download formatted multi-sheet Excel workbooks (`Telemetry`, `Summary` Min/Avg/Max, and optional `Safety Alerts`) for **`Past 24H`**, **`Past 3 Days`**, **`Past 5 Days`**, **`Past 7 Days`**, or **`Past 30 Days`** (active room or all rooms).
+- **Always-On Alerts & Anti-Spam UX:**
+  - Telegram alerts remain strictly **always-on** (Report-by-Exception on state transitions only — no disable switch that could be left off).
+  - Header bell opens a read-only **Safety Alerts & Telegram Status** drawer.
+  - Silent exponential backoff on WebSocket reconnects (`2s → 30s`, badge-only) and deduplicated, capped pop-out toasts (max 3 visible).
 
-### Option 2: Local Web Server
-You can serve the directory using any HTTP server:
+---
 
-```bash
-# Python 3
+## Sensor Color Palette & Thresholds
+
+| Sensor | Payload Key | Unique Accent (Dark / Light) | Threshold Coloring |
+| :--- | :--- | :--- | :--- |
+| **Temperature (`°C`)** | `temp` | `#22c55e` / `#16a34a` (Emerald) | `< 32°C` Safe · `32–45°C` Elevated · `≥ 45°C` Critical/Fire |
+| **Humidity (`%`)** | `humidity` | `#38bdf8` / `#0284c7` (Sky Cyan) | `30–70%` Optimal · `25–30% / 70–80%` Advisory · `< 25% / > 80%` Warn |
+| **Pressure (`hPa`)** | `pressure` | `#818cf8` / `#4f46e5` (Indigo) | `995–1025 hPa` Normal · `980–995 / 1025–1035` Advisory |
+| **TVOC (`ppb`)** | `tvoc` | `#f59e0b` / `#d97706` (Amber) | `≤ 500` Safe · `501–1500` Warning (State 1) · `> 1500` Severe (State 2) |
+| **eCO2 (`ppm`)** | `eco2` | `#14b8a6` / `#0d9488` (Teal) | `< 1000` Good · `1000–1999` Moderate · `≥ 2000` High |
+| **IR Flame** | `flame` | `#ef4444` / `#dc2626` (Rose Red) | `0` Clear · `1` Detected (or Glitch ignored in State 4) |
+| **mmWave Radar** | `presence_type`, `distance_cm` | `#c084fc` / `#9333ea` (Purple) | `none` (Empty) · `moving` (Active) · `stationary` (Still / Breathing) |
+
+---
+
+## Folder Structure
+
+```text
+frontend/
+├── index.html          # Sticky header, room bar, gauges, graph, table, modals & alerts drawer
+├── style.css           # Preserved dark/light slate palette + per-sensor accents & responsive layout
+├── favicon.png         # Browser tab & header brand icon
+├── netlify.toml        # Netlify publish config & HTTP security headers
+├── README.md           # This file
+└── js/
+    ├── config.js       # Backend URLs, Clerk publishable key, sensor/threshold/actuator definitions
+    ├── state.js        # Centralized application state store
+    ├── api.js          # REST client (public reads + Clerk Bearer JWT admin writes + safe fallbacks)
+    ├── ws.js           # Live /ws/telemetry WebSocket client with silent exponential backoff
+    ├── notifications.js# Anti-spam deduplicated toast queue & read-only Safety Alerts drawer
+    ├── gauges.js       # Theme-aware SVG semi-circular gauges, Flame/Radar cards & actuator strip
+    ├── charts.js       # Chart.js v4 line graph, Compare mode & moving vertical crosshair ruler
+    ├── table.js        # Selectable/comparable historical table, sticky header, sort & pagination
+    ├── export.js       # SheetJS (.xlsx) multi-sheet workbook exporter (24H / 3D / 5D / 7D / 30D)
+    ├── admin.js        # ClerkJS loader, Admin role check, Room CRUD modals & Remote OTA trigger
+    └── app.js          # Main application bootstrap & event coordinator
+```
+
+---
+
+## Backend API & WebSocket Contract
+
+Default base URL in `js/config.js`: **`https://lab-api.ikmaliman.my`**  
+Live stream: **`wss://lab-api.ikmaliman.my/ws/telemetry`**
+
+| Endpoint | Method | Auth | Used For |
+| :--- | :--- | :--- | :--- |
+| `/ws/telemetry` | `WSS` | Public | Real-time sensor updates across all boards |
+| `/api/health` | `GET` | Public | MQTT/Telegram/Clerk status & `fleetNodes` discovery |
+| `/api/latest?node=<id>` | `GET` | Public | Initial live snapshot on load / room switch |
+| `/api/history?range=<r>&node=<id>` | `GET` | Public | Graph & Table (`15m`, `1h`, `6h`, `24h`) and Excel Export (`24h`, `3d`, `5d`, `7d`, `30d`) |
+| `/api/alerts?range=<r>&limit=<n>` | `GET` | Public | Safety Alerts drawer & Excel Alerts sheet |
+| `/api/rooms` | `GET` | Public | Shared dashboard room/device tabs |
+| `/api/rooms` | `POST` | Admin | Add a new room/device tab (`Authorization: Bearer <clerk_jwt>`) |
+| `/api/rooms/:id` | `PUT` / `DELETE` | Admin | Rename/update or remove a room tab (preserves InfluxDB history) |
+| `/api/auth/verify` | `GET` / `POST` | Admin | Verify Clerk Admin JWT (`200` admin, `403` viewer, `401` invalid) |
+| `/api/ota/trigger` | `POST` | Admin | Remote GitHub OTA trigger (enforces `STATE_NORMAL` interlock) |
+
+> **Pinned CDN Libraries:** Chart.js `4.4.7`, SheetJS `xlsx` `0.18.5`, FontAwesome `6.4.0`, and `@clerk/clerk-js@5` (dynamically loaded only when `clerkPublishableKey` is set).
+
+---
+
+## Clerk Admin Authentication Setup
+
+1. Create a free application in the **[Clerk Dashboard](https://dashboard.clerk.com/)**.
+2. *(Recommended security step)* Go to **User & authentication → Restrictions → Sign-up mode** and set **Restricted** (invite-only) so random visitors cannot create accounts. Add your Admin user(s) under **Users → Create user**.
+3. Copy your **Publishable Key** (`pk_test_...` for dev/preview or `pk_live_...` for custom domain) from **Configure → API Keys** and paste it into `frontend/js/config.js`:
+   ```js
+   clerkPublishableKey: 'pk_test_YOUR_PUBLISHABLE_KEY',
+   ```
+   > **Never** paste `CLERK_SECRET_KEY` (`sk_...`) into any frontend file.
+4. Copy your Admin user's **User ID** (starts with `user_...` from **Users → click user**) and your **Frontend API domain** (e.g. `your-app.clerk.accounts.dev`), then add them to `backend/.env` on your Azure VM:
+   ```dotenv
+   CLERK_FRONTEND_API=your-app.clerk.accounts.dev
+   CLERK_ADMIN_USER_IDS=user_2abc...,user_2def...
+   CLERK_AUTHORIZED_PARTIES=https://your-site.netlify.app,http://localhost:8080
+   CORS_ORIGIN=https://your-site.netlify.app,http://localhost:8080
+   ```
+   *(Alternatively, set `publicMetadata: { "role": "admin" }` on the Clerk user and add `{ "metadata": "{{user.public_metadata}}" }` under Clerk **Sessions → Customize session token**.)*
+5. Redeploy Node-RED on the Azure VM (no Docker rebuild required):
+   ```bash
+   cd ~/IDP-Research && git pull origin main
+   cd backend && docker compose up -d nodered
+   ```
+
+---
+
+## Running Locally
+
+> **Note:** ES Modules (`<script type="module">`) and Clerk **require HTTP/HTTPS** — do not open `index.html` directly via `file://`.
+
+Use any static HTTP server inside `frontend/`:
+
+```powershell
+# VS Code: Right-click frontend/index.html -> "Open with Live Server"
+
+# Or Python (if installed):
 python -m http.server 8080
 
-# Or Node / npx
+# Or Node (if installed):
 npx serve .
-
-# Or VS Code
-Right-click index.html -> "Open with Live Server"
 ```
-Then navigate to `http://localhost:8080`.
+
+Then open `http://localhost:8080`.
 
 ---
 
-## 📡 Hardware Integration (ESP32 / Arduino / Raspberry Pi)
+## Deploying to Netlify
 
-### 1. Sensor Telemetry Topic
-The dashboard subscribes to:
-`iot/room/sensors` (or the topic specified in the Settings modal).
-
-Send payload in JSON format:
-```json
-{
-  "humidity": 50.25,
-  "temperature": 21.40,
-  "light": 315.80,
-  "room": "design"
-}
-```
-
-### 2. GPIO Control Topic
-When you toggle switches on the dashboard, it publishes to:
-`iot/room/gpio`
-
-Example command payload published:
-```json
-{
-  "command": "GPIO_SET",
-  "pin": "FAN",
-  "state": 1,
-  "room": "design",
-  "timestamp": "2026-09-24T17:56:46.000Z"
-}
-```
+1. Connect your GitHub repository in **Netlify → Add new site → Import an existing project**.
+2. Set build settings:
+   - **Base directory:** `frontend`
+   - **Build command:** *(leave blank)*
+   - **Publish directory:** `.` *(handled automatically by `frontend/netlify.toml`)*
+3. Deploy and add your live Netlify URL (e.g., `https://your-site.netlify.app`) to:
+   - `CORS_ORIGIN` and `CLERK_AUTHORIZED_PARTIES` in `backend/.env` on Azure VM, then `docker compose up -d nodered`.
+   - Your **Clerk Dashboard** allowed origins / custom domain (`lab.ikmaliman.my` if using `pk_live_...`).
 
 ---
 
-## 💻 Sample ESP32 / Arduino C++ Code
+## Adding a New Room / ESP32 Board (Scalability Workflow)
 
-```cpp
-#include <WiFi.h>
-#include <PubSubClient.h>
-#include <ArduinoJson.h>
-
-const char* ssid = "YOUR_WIFI_SSID";
-const char* password = "YOUR_WIFI_PASSWORD";
-const char* mqtt_server = "broker.emqx.io";
-
-const int PIN_FAN = 26;
-const int PIN_LIGHT = 27;
-
-WiFiClient espClient;
-PubSubClient client(espClient);
-
-void mqttCallback(char* topic, byte* message, unsigned int length) {
-  StaticJsonDocument<256> doc;
-  deserializeJson(doc, message, length);
-
-  const char* pin = doc["pin"];
-  int state = doc["state"];
-
-  if (strcmp(pin, "FAN") == 0) {
-    digitalWrite(PIN_FAN, state == 1 ? HIGH : LOW);
-  } else if (strcmp(pin, "LIGHT") == 0) {
-    digitalWrite(PIN_LIGHT, state == 1 ? HIGH : LOW);
-  }
-}
-
-void setup() {
-  Serial.begin(115200);
-  pinMode(PIN_FAN, OUTPUT);
-  pinMode(PIN_LIGHT, OUTPUT);
-
-  WiFi.begin(ssid, password);
-  while (WiFi.status() != WL_CONNECTED) delay(500);
-
-  client.setServer(mqtt_server, 1883);
-  client.setCallback(mqttCallback);
-}
-
-void loop() {
-  if (!client.connected()) {
-    while (!client.connected()) {
-      if (client.connect("ESP32_Client_01")) {
-        client.subscribe("iot/room/gpio");
-      } else {
-        delay(2000);
-      }
-    }
-  }
-  client.loop();
-
-  // Periodically send sensor telemetry every 2 seconds
-  static unsigned long lastMsg = 0;
-  if (millis() - lastMsg > 2000) {
-    lastMsg = millis();
-
-    StaticJsonDocument<200> doc;
-    doc["humidity"] = 50.0 + random(-10, 10) / 10.0;
-    doc["temperature"] = 20.2 + random(-5, 5) / 10.0;
-    doc["light"] = 280.0 + random(-20, 20);
-
-    char buffer[256];
-    serializeJson(doc, buffer);
-    client.publish("iot/room/sensors", buffer);
-  }
-}
-```
-
----
-
-## 🎨 File Hierarchy
-
-```
-iot-dashboard/
-├── index.html        # Main dashboard HTML structure
-├── style.css         # Modern dark theme styles, animations & grid layout
-├── app.js            # Gauges, charts, real-time simulator & MQTT integration
-└── README.md         # Documentation & hardware integration guide
-```
+1. Flash the new ESP32 board and open its LittleFS portal (`http://<esp32-ip>/iot`).
+2. Enter a unique **Device Name** (e.g., `lab_room2_s3`) using the shared `esp32_fleet` MQTT credentials.
+3. Power on the board — it automatically registers via `<node>/boot` and publishes `<node>/telemetry` to Azure Mosquitto (zero broker ACL changes needed).
+4. Open the Web Dashboard, click **Profile → Admin Sign In (Clerk)**, click **`+ Add Room`**, select the auto-discovered board (or type its ID manually), give it a friendly Room Display Label, and save. All Guest browsers immediately see the new tab.

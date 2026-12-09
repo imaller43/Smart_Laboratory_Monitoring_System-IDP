@@ -24,7 +24,7 @@ Laboratories containing chemicals, specialized equipment, and hazardous material
 **Input Sensors (Digital I2C & UART):**
 *   **SGP30 Sensor (RM 30):** Factory-calibrated digital sensor for highly accurate TVOC (Toxic Gas) and eCO2 readings without analog noise.
 *   **BME280 Sensor (RM 31):** High-speed digital I2C sensor for Temperature, Humidity, and Pressure.
-*   **HLK-LD2410C mmWave Radar (RM 26):** Advanced 24GHz radar sensor (2.54mm pin pitch variant) to detect human micro-movements (presence/breathing) and target distance for off-hours security.
+*   **HLK-LD2410C mmWave Radar (RM 26):** Advanced 24GHz radar sensor (2.54mm pin pitch variant) that categorizes human presence into **`none`** (lab empty), **`moving`** (walking/working), and **`stationary`** (sitting still, fainted, or breathing micro-motion where standard PIR sensors turn off) with live target distance (`cm`).
 *   **IR Flame Sensor (RM2):** Instant optical detection of an active fire.
 
 **Output, Actuators & Communications:**

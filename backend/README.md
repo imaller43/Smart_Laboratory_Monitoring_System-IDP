@@ -64,13 +64,17 @@ Base URL: **`https://lab-api.ikmaliman.my`**
 | Endpoint | Method | Description |
 | :--- | :--- | :--- |
 | `/ws/telemetry` | `WSS` | Real-time JSON telemetry stream (1 Hz during hazards, 3 min during normal state) |
-| `/api/health` | `GET` | Backend health, MQTT connection state, FCM readiness, active nodes |
+| `/api/health` | `GET` | Backend health, MQTT/Telegram/Clerk/FCM status, active `nodes`, and `fleetNodes` registry |
 | `/api/latest` | `GET` | Latest cached sensor snapshot (optional `?node=lab_main_s3`) |
-| `/api/history?range=1h` | `GET` | Aggregated InfluxDB v2 time-series (`range`: `15m`, `1h`, `6h`, `24h`, `7d`, `30d`; optional `&node=lab_main_s3`) |
-| `/api/alerts?range=7d&limit=50` | `GET` | Historical non-normal safety events (`state > 0`) from InfluxDB v2 |
+| `/api/history?range=1h` | `GET` | Aggregated InfluxDB v2 time-series (`range`: `15m`, `1h`, `6h`, `24h`, `3d`, `5d`, `7d`, `30d`; optional `&node=lab_main_s3`) |
+| `/api/alerts?range=7d&limit=50` | `GET` | Historical non-normal safety events (`state > 0`) from InfluxDB v2 (`range`: `1h`, `6h`, `24h`, `3d`, `5d`, `7d`, `30d`; optional `&node=lab_main_s3`) |
+| `/api/rooms` | `GET` | Public list of configured dashboard room/device tabs (persisted in Node-RED `file` context) |
+| `/api/rooms` | `POST` | Add a dashboard room tab (`{ "node": "lab_room2_s3", "label": "Chemistry Lab 2", "location": "Level 2" }`; requires Admin Clerk Bearer JWT or `X-API-Key`) |
+| `/api/rooms/:id` | `PUT` / `DELETE` | Update or remove a dashboard room tab (requires Admin Clerk Bearer JWT or `X-API-Key`; InfluxDB history is never deleted) |
+| `/api/auth/verify` | `GET` / `POST` | Verify Admin Clerk Bearer JWT (`Authorization: Bearer <token>`) or `X-API-Key` |
 | `/api/fcm/register` | `POST` | Subscribe a browser FCM token to push alerts (`{ "token": "<fcm_token>" }`) |
 | `/api/fcm/unregister` | `POST` | Unsubscribe a browser FCM token (`{ "token": "<fcm_token>" }`) |
-| `/api/ota/trigger` | `POST` | Publish `esp32/ota_trigger` (requires `X-API-Key` header + `STATE_NORMAL` safety interlock) |
+| `/api/ota/trigger` | `POST` | Publish `<node>/cmd` (`{"cmd":"ota"}`) or `esp32/ota_trigger` (requires Admin Clerk Bearer JWT or `X-API-Key` + `STATE_NORMAL` safety interlock) |
 
 ### Telemetry JSON Payload Format
 ```json
@@ -85,11 +89,13 @@ Base URL: **`https://lab-api.ikmaliman.my`**
   "eco2": 415,
   "flame": 0,
   "presence": true,
+  "presence_type": "moving",
   "distance_cm": 118,
   "uptime_s": 3600,
   "received_at": "2026-11-27T08:55:00.000Z"
 }
 ```
+> **`presence_type` enum:** `"none"` (lab empty, `distance_cm: 0`), `"moving"` (active movement), or `"stationary"` (still human / fainted / breathing). Backwards-compatible with older payloads that omit `presence_type` (falls back to `presence ? "moving" : "none"`). `GET /api/history` aggregates numeric fields only (`fn: mean`), while `presence_type` is stored in InfluxDB v2 and exposed via `/ws/telemetry`, `GET /api/latest`, `GET /api/alerts`, Telegram, and FCM.
 
 ---
 
@@ -105,7 +111,7 @@ All Telegram messaging (hazard alerts, recovery notices, boot-up LAN IP notifica
 | Direction | MQTT Topic | Retain | Payload / Purpose |
 | :--- | :--- | :-: | :--- |
 | **Node-RED → All ESPs** | `nodered/telegram/status` | **Yes** | `"connected"` when Node-RED Telegram bot is active, `"not_configured"` if token/chatId missing, or `"offline"` via Node-RED LWT. Drives the live **Telegram Bot Connected / Disconnected** indicator on every ESP32 GUI. |
-| **ESP → Node-RED** | `<node>/telemetry` | No | Sensor telemetry JSON (`node`, `state`, `temp`, `humidity`, `pressure`, `tvoc`, `eco2`, `flame`, `presence`, `distance_cm`, `uptime_s`, plus optional `via: "lora_gateway"` & `lora_rssi`). Triggers RBE hazard/recovery Telegram + FCM alerts, InfluxDB writes, and WebSocket push. |
+| **ESP → Node-RED** | `<node>/telemetry` | No | Sensor telemetry JSON (`node`, `state`, `temp`, `humidity`, `pressure`, `tvoc`, `eco2`, `flame`, `presence`, `presence_type`: `"none" \| "moving" \| "stationary"`, `distance_cm`, `uptime_s`, plus optional `via: "lora_gateway"` & `lora_rssi`). Triggers RBE hazard/recovery Telegram + FCM alerts, InfluxDB writes, and WebSocket push. |
 | **ESP → Node-RED** | `<node>/boot` | **Yes** | Published immediately upon MQTT connect (`{"node":"lab_main_s3","board":"ESP32-S3-N16R8","ip":"192.168.1.50","ssid":"LabWiFi","rssi":-58,"fw":1.4,"fs":1.3,"lora_ready":true}`). Node-RED caches boot info and sends a Telegram **Node Online + LAN IP** notification. |
 | **ESP → Node-RED** | `<node>/online` | **Yes** | `"online"` published on connect; MQTT **Last Will & Testament (LWT)** automatically publishes `"offline"` if a board loses power or network. Node-RED tracks live fleet status and sends an offline Telegram warning. |
 | **ESP → Node-RED** | `<node>/health` | No | Live health JSON (`{"node":"...","ip":"...","chip_temp":41.2,"free_heap_kb":185,"free_psram_kb":8120,"rssi":-60,"cpu_mhz":240,"uptime_s":3600,"fw":1.4,"fs":1.3,"lora_ready":true,"lora_rx_count":12,"lora_rssi":-72}`) published in reply to `<node>/cmd`. |
