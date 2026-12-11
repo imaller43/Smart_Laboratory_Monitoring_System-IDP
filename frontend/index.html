@@ -25,7 +25,7 @@
 
   <!-- SheetJS (xlsx 0.18.5) is lazy-loaded inside js/export.js when Export Data is opened -->
 
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body class="dark-theme">
   <!-- Sticky / Locked Top Header -->
@@ -147,7 +147,6 @@
           <div class="safety-state-info">
             <div class="safety-state-kicker">EDGE SENSOR FUSION SAFETY STATE</div>
             <div class="safety-state-title" id="safetyStateTitle">AWAITING TELEMETRY</div>
-            <div class="safety-state-desc" id="safetyStateDesc">Connecting to live telemetry stream for this device...</div>
           </div>
         </div>
         <div class="safety-banner-right">
@@ -162,10 +161,6 @@
       <div class="actuators-block">
         <div class="section-header-row">
           <h2 class="section-title">ACTUATOR STATUS INDICATORS</h2>
-          <span class="section-hint">
-            <i class="fa-solid fa-lock" aria-hidden="true"></i>
-            Read-only &middot; Deterministic ESP32 Edge Fail-Safe Rules
-          </span>
         </div>
 
         <div class="actuator-grid">
@@ -177,7 +172,6 @@
             <div class="actuator-details">
               <div class="actuator-name">EXHAUST FAN</div>
               <div class="actuator-state-pill state-off" id="actuatorFanState">--</div>
-              <div class="actuator-rule">ON in States 1 &amp; 2 &middot; Forced OFF in Fire</div>
             </div>
           </div>
 
@@ -189,7 +183,6 @@
             <div class="actuator-details">
               <div class="actuator-name">SPRINKLER / ATOMIZER</div>
               <div class="actuator-state-pill state-off" id="actuatorSprinklerState">--</div>
-              <div class="actuator-rule">ON in State 3 Confirmed Fire Only</div>
             </div>
           </div>
 
@@ -201,19 +194,17 @@
             <div class="actuator-details">
               <div class="actuator-name">ACTIVE BUZZER</div>
               <div class="actuator-state-pill state-off" id="actuatorBuzzerState">--</div>
-              <div class="actuator-rule">2x/2s (Warn) &middot; 2x/1s (Crit) &middot; Solid (Fire)</div>
             </div>
           </div>
 
-          <!-- ARGB LED (WS2812B) -->
+          <!-- ARGB LED -->
           <div class="actuator-card" id="actuatorLedCard">
             <div class="actuator-icon-wrap led-preview-wrap" id="actuatorLedIcon">
               <span class="led-orb led-standby" id="actuatorLedOrb"></span>
             </div>
             <div class="actuator-details">
-              <div class="actuator-name">ARGB LED (WS2812B)</div>
+              <div class="actuator-name">ARGB LED</div>
               <div class="actuator-state-pill state-off" id="actuatorLedState">--</div>
-              <div class="actuator-rule">Green &middot; Yellow &middot; Flash Red &middot; Blue</div>
             </div>
           </div>
         </div>
@@ -224,7 +215,6 @@
     <section class="dashboard-section sensors-section" aria-label="Real-time sensor gauges and detectors">
       <div class="section-header-row">
         <h2 class="section-title">REAL-TIME SENSOR READINGS</h2>
-        <span class="section-hint">Live WebSocket Telemetry &middot; Dynamic Threshold Coloring</span>
       </div>
 
       <!-- 5 Semi-Circular Gauges Row -->
@@ -241,7 +231,6 @@
           <div class="gauge-display">
             <div class="gauge-svg-container" id="gaugeContainer-temp"></div>
             <div class="gauge-value" id="value-temp">-- &deg;C</div>
-            <div class="gauge-sub">BME280 &middot; Warn &gt;32&deg;C &middot; Fire &gt;45&deg;C</div>
           </div>
         </div>
 
@@ -257,7 +246,6 @@
           <div class="gauge-display">
             <div class="gauge-svg-container" id="gaugeContainer-humidity"></div>
             <div class="gauge-value" id="value-humidity">-- %</div>
-            <div class="gauge-sub">BME280 &middot; Optimal 30&ndash;70%</div>
           </div>
         </div>
 
@@ -273,7 +261,6 @@
           <div class="gauge-display">
             <div class="gauge-svg-container" id="gaugeContainer-pressure"></div>
             <div class="gauge-value" id="value-pressure">-- hPa</div>
-            <div class="gauge-sub">BME280 &middot; Normal 995&ndash;1025 hPa</div>
           </div>
         </div>
 
@@ -289,7 +276,6 @@
           <div class="gauge-display">
             <div class="gauge-svg-container" id="gaugeContainer-tvoc"></div>
             <div class="gauge-value" id="value-tvoc">-- ppb</div>
-            <div class="gauge-sub">SGP30 &middot; Warn &gt;500 &middot; Crit &gt;1500</div>
           </div>
         </div>
 
@@ -305,7 +291,6 @@
           <div class="gauge-display">
             <div class="gauge-svg-container" id="gaugeContainer-eco2"></div>
             <div class="gauge-value" id="value-eco2">-- ppm</div>
-            <div class="gauge-sub">SGP30 &middot; Good &lt;1000 &middot; High &gt;2000</div>
           </div>
         </div>
       </div>
@@ -327,7 +312,6 @@
             </div>
             <div class="detector-readout">
               <div class="detector-primary-val" id="flameStatusText">--</div>
-              <div class="detector-sub-val" id="flameSubText">Optical fire detection (GPIO 4 ISR) &middot; Raw: --</div>
             </div>
           </div>
         </div>
@@ -355,7 +339,6 @@
               </div>
               <div class="radar-bar-labels">
                 <span>0 cm</span>
-                <span id="radarSubText">HLK-LD2410C 24 GHz &middot; None / Moving / Stationary</span>
                 <span>600 cm</span>
               </div>
             </div>
@@ -701,6 +684,6 @@
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 
   <!-- Application Entry Module -->
-  <script type="module" src="js/app.js?v=2"></script>
+  <script type="module" src="js/app.js?v=3"></script>
 </body>
 </html>

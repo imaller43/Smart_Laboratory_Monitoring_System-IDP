@@ -222,7 +222,6 @@ function renderDetectors(telemetry) {
   const flamePill = document.getElementById('threshold-flame');
   const flameIcon = document.getElementById('flameIconCircle');
   const flameText = document.getElementById('flameStatusText');
-  const flameSub = document.getElementById('flameSubText');
 
   if (flameCard) {
     flameCard.classList.remove('level-safe', 'level-warn', 'level-crit', 'level-info');
@@ -234,7 +233,6 @@ function renderDetectors(telemetry) {
       flamePill.textContent = '--';
       flameIcon.classList.add('flame-idle');
       flameText.textContent = '--';
-      flameSub.textContent = 'Optical fire detection (GPIO 4 ISR) · Raw: --';
     } else {
       const detected = telemetry.flame === true || Number(telemetry.flame) >= 1;
       const isGlitch = detected && Number(telemetry.state) === 4;
@@ -245,21 +243,18 @@ function renderDetectors(telemetry) {
         flamePill.textContent = 'GLITCH';
         flameIcon.classList.add('flame-glitch');
         flameText.textContent = 'FALSE ALARM IGNORED';
-        flameSub.textContent = 'Flame HIGH (1), but Temp < 30°C & TVOC < 250 ppb — Inspect sensor';
       } else if (detected) {
         flameCard.classList.add('level-crit');
         flamePill.classList.add('level-crit');
         flamePill.textContent = 'DETECTED';
         flameIcon.classList.add('flame-alert');
         flameText.textContent = 'FLAME DETECTED';
-        flameSub.textContent = 'Optical IR triggered · Raw: 1 (Cross-checked with BME280/SGP30)';
       } else {
         flameCard.classList.add('level-safe');
         flamePill.classList.add('level-safe');
         flamePill.textContent = 'CLEAR';
         flameIcon.classList.add('flame-clear');
         flameText.textContent = 'NO FLAME (CLEAR)';
-        flameSub.textContent = 'Optical IR clear · Raw: 0';
       }
     }
   }
@@ -271,7 +266,6 @@ function renderDetectors(telemetry) {
   const radarText = document.getElementById('radarPresenceText');
   const radarDist = document.getElementById('radarDistanceText');
   const radarBar = document.getElementById('radarDistanceBar');
-  const radarSub = document.getElementById('radarSubText');
 
   if (radarCard) {
     radarCard.classList.remove('level-safe', 'level-warn', 'level-crit', 'level-info');
@@ -285,7 +279,6 @@ function renderDetectors(telemetry) {
       radarText.textContent = '--';
       radarDist.textContent = '-- cm';
       radarBar.style.width = '0%';
-      radarSub.textContent = 'HLK-LD2410C 24 GHz · None / Moving / Stationary';
       return;
     }
 
@@ -307,21 +300,18 @@ function renderDetectors(telemetry) {
       radarPill.textContent = 'MOVING';
       radarIcon.classList.add('radar-moving');
       radarText.textContent = 'MOVING TARGET';
-      radarSub.textContent = `Active motion detected at ${distance} cm`;
     } else if (presenceType === 'stationary') {
       radarCard.classList.add('level-warn');
       radarPill.classList.add('level-warn');
       radarPill.textContent = 'STATIONARY';
       radarIcon.classList.add('radar-stationary');
       radarText.textContent = 'STATIONARY (STILL / BREATHING)';
-      radarSub.textContent = `Micro-motion / still human detected at ${distance} cm`;
     } else {
       radarCard.classList.add('level-safe');
       radarPill.classList.add('level-safe');
       radarPill.textContent = 'EMPTY';
       radarIcon.classList.add('radar-none');
       radarText.textContent = 'NO TARGET (EMPTY)';
-      radarSub.textContent = 'HLK-LD2410C 24 GHz · Laboratory unoccupied';
     }
   }
 }
@@ -330,7 +320,6 @@ function renderSafetyAndActuators(telemetry, wsConnected) {
   const banner = document.getElementById('safetyBanner');
   const iconWrap = document.getElementById('safetyStateIcon');
   const titleEl = document.getElementById('safetyStateTitle');
-  const descEl = document.getElementById('safetyStateDesc');
   const codePill = document.getElementById('safetyCodePill');
   const livePill = document.getElementById('liveStreamPill');
   const liveText = document.getElementById('liveStreamText');
@@ -359,7 +348,6 @@ function renderSafetyAndActuators(telemetry, wsConnected) {
     banner.classList.add('state-unknown');
     iconWrap.querySelector('i').className = 'fa-solid fa-shield-halved';
     titleEl.textContent = 'AWAITING TELEMETRY';
-    descEl.textContent = 'No live packet cached yet for this device. Firmware sends every 3 min when normal, or 1 Hz during hazards.';
     codePill.textContent = 'STATE --';
     livePill.className = 'live-pill inactive';
     liveText.textContent = wsConnected ? 'LISTENING' : 'OFFLINE';
@@ -378,7 +366,6 @@ function renderSafetyAndActuators(telemetry, wsConnected) {
   banner.classList.add(cfg.bannerClass);
   iconWrap.querySelector('i').className = `fa-solid ${cfg.icon}`;
   titleEl.textContent = cfg.title;
-  descEl.textContent = cfg.description;
   codePill.textContent = `STATE ${code}`;
 
   if (wsConnected) {
