@@ -25,7 +25,7 @@
 
   <!-- SheetJS (xlsx 0.18.5) is lazy-loaded inside js/export.js when Export Data is opened -->
 
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body class="dark-theme">
   <!-- Sticky / Locked Top Header -->
@@ -660,6 +660,16 @@
         </span>
         <span class="channel-pill pill-neutral" id="drawerTelegramStatus">Checking...</span>
       </div>
+      <div class="drawer-status-row">
+        <span class="drawer-status-label">
+          <i class="fa-solid fa-bell-concierge" aria-hidden="true"></i>
+          Browser Push (FCM)
+        </span>
+        <div class="drawer-channel-actions">
+          <span class="channel-pill pill-neutral" id="drawerFcmStatus">Checking...</span>
+          <button type="button" class="btn btn-primary btn-xs hidden" id="enableFcmBtn">Enable Push</button>
+        </div>
+      </div>
       <div class="drawer-status-note">
         Always-on Report-by-Exception (RBE): dispatches automatically on state transitions only (no burst spam).
       </div>
@@ -684,6 +694,6 @@
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 
   <!-- Application Entry Module -->
-  <script type="module" src="js/app.js?v=4"></script>
+  <script type="module" src="js/app.js?v=5"></script>
 </body>
 </html>

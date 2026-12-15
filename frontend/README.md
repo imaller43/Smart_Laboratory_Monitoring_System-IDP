@@ -31,10 +31,10 @@ Connects directly to the decoupled cloud backend (`https://lab-api.ikmaliman.my`
   - Independent Time Range: **`15m`**, **`1H`** *(default)*, **`6H`**, **`24H`**, sticky header, newest/oldest sort, threshold-colored badges, and pagination (`25 / 50 / 100` rows).
 - **Excel (`.xlsx`) Export (SheetJS):**
   - Download formatted multi-sheet Excel workbooks (`Telemetry`, `Summary` Min/Avg/Max, and optional `Safety Alerts`) for **`Past 24H`**, **`Past 3 Days`**, **`Past 5 Days`**, **`Past 7 Days`**, or **`Past 30 Days`** (active room or all rooms).
-- **Always-On Alerts & Anti-Spam UX:**
-  - Telegram alerts remain strictly **always-on** (Report-by-Exception on state transitions only — no disable switch that could be left off).
-  - Header bell opens a read-only **Safety Alerts & Telegram Status** drawer.
-  - Silent exponential backoff on WebSocket reconnects (`2s → 30s`, badge-only) and deduplicated, capped pop-out toasts (max 3 visible).
+- **Always-On Alerts, Browser Push (FCM) & Anti-Spam UX:**
+  - Telegram alerts and Firebase Cloud Messaging (FCM HTTP v1) push alerts are strictly **always-on** Report-by-Exception (state transitions only — no mute/disable toggle).
+  - Header bell opens the **Safety Alerts & Status** drawer with live **Telegram Fleet Bot** status, one-time **Enable Push** button for browser FCM notifications (`POST /api/fcm/register` + `firebase-messaging-sw.js`), and recent safety alerts.
+  - Silent exponential backoff on WebSocket reconnects (`2s → 30s`, badge-only) and deduplicated, capped pop-out toasts (max 3 visible; foreground FCM shares the same deduplication key as WebSocket alerts so hazards never double-pop).
 
 ---
 
@@ -56,23 +56,25 @@ Connects directly to the decoupled cloud backend (`https://lab-api.ikmaliman.my`
 
 ```text
 frontend/
-├── index.html          # Sticky header, room bar, gauges, graph, table, modals & alerts drawer
-├── style.css           # Preserved dark/light slate palette + per-sensor accents & responsive layout
-├── favicon.png         # Browser tab & header brand icon
-├── netlify.toml        # Netlify publish config & HTTP security headers
-├── README.md           # This file
+├── index.html                  # Sticky header, room bar, gauges, graph, table, modals & alerts drawer
+├── style.css                   # Preserved dark/light slate palette + per-sensor accents & responsive layout
+├── favicon.png                 # Browser tab & header brand icon
+├── firebase-messaging-sw.js    # Firebase Cloud Messaging background push Service Worker (no fetch caching)
+├── netlify.toml                # Netlify publish config & HTTP security/cache headers
+├── README.md                   # This file
 └── js/
-    ├── config.js       # Backend URLs, Clerk publishable key, sensor/threshold/actuator definitions
-    ├── state.js        # Centralized application state store
-    ├── api.js          # REST client (public reads + Clerk Bearer JWT admin writes + safe fallbacks)
-    ├── ws.js           # Live /ws/telemetry WebSocket client with silent exponential backoff
-    ├── notifications.js# Anti-spam deduplicated toast queue & read-only Safety Alerts drawer
-    ├── gauges.js       # Theme-aware SVG semi-circular gauges, Flame/Radar cards & actuator strip
-    ├── charts.js       # Chart.js v4 line graph, Compare mode & moving vertical crosshair ruler
-    ├── table.js        # Selectable/comparable historical table, sticky header, sort & pagination
-    ├── export.js       # SheetJS (.xlsx) multi-sheet workbook exporter (24H / 3D / 5D / 7D / 30D)
-    ├── admin.js        # ClerkJS loader, Admin role check, Room CRUD modals & Remote OTA trigger
-    └── app.js          # Main application bootstrap & event coordinator
+    ├── config.js               # Backend URLs, Clerk/Firebase public config, sensor/threshold/actuator definitions
+    ├── state.js                # Centralized application state store
+    ├── api.js                  # REST client (public reads, FCM token register, Clerk Bearer JWT admin writes)
+    ├── ws.js                   # Live /ws/telemetry WebSocket client with silent exponential backoff
+    ├── notifications.js        # Anti-spam deduplicated toast queue & Safety Alerts drawer
+    ├── fcm.js                  # Lazy-loaded Firebase Cloud Messaging Web Push registration & foreground dedupe
+    ├── gauges.js               # Theme-aware SVG semi-circular gauges, Flame/Radar cards & actuator strip
+    ├── charts.js               # Chart.js v4 line graph, Compare mode & moving vertical crosshair ruler
+    ├── table.js                # Selectable/comparable historical table, sticky header, sort & pagination
+    ├── export.js               # Lazy-loaded SheetJS (.xlsx) multi-sheet workbook exporter (24H / 3D / 5D / 7D / 30D)
+    ├── admin.js                # ClerkJS loader, in-place SPA router, Admin role check, Room CRUD & OTA trigger
+    └── app.js                  # Main application bootstrap, legacy SW cleanup & event coordinator
 ```
 
 ---
@@ -89,6 +91,7 @@ Live stream: **`wss://lab-api.ikmaliman.my/ws/telemetry`**
 | `/api/latest?node=<id>` | `GET` | Public | Initial live snapshot on load / room switch |
 | `/api/history?range=<r>&node=<id>` | `GET` | Public | Graph & Table (`15m`, `1h`, `6h`, `24h`) and Excel Export (`24h`, `3d`, `5d`, `7d`, `30d`) |
 | `/api/alerts?range=<r>&limit=<n>` | `GET` | Public | Safety Alerts drawer & Excel Alerts sheet |
+| `/api/fcm/register` | `POST` | Public | Subscribe browser FCM push token (`{ "token": "<fcm_token>" }`) to `lab-alerts` topic |
 | `/api/rooms` | `GET` | Public | Shared dashboard room/device tabs |
 | `/api/rooms` | `POST` | Admin | Add a new room/device tab (`Authorization: Bearer <clerk_jwt>`) |
 | `/api/rooms/:id` | `PUT` / `DELETE` | Admin | Rename/update or remove a room tab (preserves InfluxDB history) |

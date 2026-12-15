@@ -133,6 +133,13 @@ export async function triggerRemoteOta(node) {
   });
 }
 
+export async function registerFcmToken(token) {
+  return apiRequest('/api/fcm/register', {
+    method: 'POST',
+    body: { token }
+  });
+}
+
 /* ==========================================================================
    Scalable Room Registry API (with localStorage fallback if backend pending)
    ========================================================================== */

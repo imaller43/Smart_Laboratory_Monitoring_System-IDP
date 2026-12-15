@@ -30,6 +30,7 @@ import {
   openDeleteRoomModal,
   openEditRoomModal
 } from './admin.js';
+import { initFcmNotifications, updateBackendFcmStatus } from './fcm.js';
 
 let telemetrySocket = null;
 
@@ -315,6 +316,7 @@ async function pollHealth() {
     appState.discoveredNodes = Array.isArray(health && health.nodes) ? health.nodes : [];
 
     updateTelegramStatusBadge(health && health.telegramStatus);
+    updateBackendFcmStatus(health && health.fcm);
     updateMqttBadge();
     renderRoomTabs();
 
@@ -411,7 +413,22 @@ function cleanupLegacyServiceWorkers() {
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker
       .getRegistrations()
-      .then((registrations) => Promise.all(registrations.map((reg) => reg.unregister())))
+      .then((registrations) =>
+        Promise.all(
+          registrations.map((reg) => {
+            const scriptUrl =
+              (reg.active && reg.active.scriptURL) ||
+              (reg.waiting && reg.waiting.scriptURL) ||
+              (reg.installing && reg.installing.scriptURL) ||
+              '';
+            // Keep our official FCM push Service Worker; remove any stale SW from the old website
+            if (scriptUrl.endsWith('/firebase-messaging-sw.js')) {
+              return Promise.resolve();
+            }
+            return reg.unregister();
+          })
+        )
+      )
       .catch(() => {});
   }
   if (typeof window !== 'undefined' && 'caches' in window) {
@@ -431,6 +448,7 @@ async function bootstrap() {
   initModals();
   initGauges();
   initAlertsDrawer();
+  initFcmNotifications();
   initExportModal({ openModal, closeModal });
   initHistoricalChart({ onDbStatus: setDbBadge });
   initHistoricalTable({ onDbStatus: setDbBadge });

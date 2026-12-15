@@ -20,6 +20,17 @@ export const CONFIG = {
     .replace(/^https?:\/\//i, '')
     .replace(/\/+$/, ''),
 
+  // Firebase Cloud Messaging (Web Push public config — safe for frontend; NEVER put Admin SDK private key here)
+  firebase: {
+    apiKey: 'AIzaSyAFB9FVcOUWx2X5SXyIxQJ_eqKecbSQ7Vs',
+    authDomain: 'iotdashboard-45e86.firebaseapp.com',
+    projectId: 'iotdashboard-45e86',
+    storageBucket: 'iotdashboard-45e86.firebasestorage.app',
+    messagingSenderId: '72552641629',
+    appId: '1:72552641629:web:2f83baa0642db987c749b4'
+  },
+  fcmVapidKey: 'BF8VGx4Aa8QKZ4yUMHgsNMQy4o6M4GRpwZonsgEeLkjOSe4twoW0DwV_uyRfr7GHnzU5Gbi30rYASE2q439V8AQ',
+
   // Polling & Reconnect Timings
   healthPollIntervalMs: 30000,
   wsInitialDelayMs: 2000,
@@ -30,7 +41,8 @@ export const CONFIG = {
   storageKeys: {
     theme: 'lab_safety_theme',
     activeNode: 'lab_safety_active_node',
-    fallbackRooms: 'lab_safety_fallback_rooms'
+    fallbackRooms: 'lab_safety_fallback_rooms',
+    fcmToken: 'lab_safety_fcm_token'
   },
 
   defaultRoom: {

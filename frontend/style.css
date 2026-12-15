@@ -2113,6 +2113,18 @@ body.light-theme .link-btn {
   gap: 8px;
 }
 
+.drawer-channel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-xs {
+  padding: 4px 9px;
+  font-size: 0.69rem;
+  border-radius: 12px;
+}
+
 .channel-pill {
   font-size: 0.68rem;
   font-weight: 700;
