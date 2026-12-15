@@ -11,11 +11,11 @@ export const CONFIG = {
   wsTelemetryUrl: runtimeOverrides.wsTelemetryUrl || 'wss://lab-api.ikmaliman.my/ws/telemetry',
 
   // Clerk Publishable Key (SAFE to expose in frontend; NEVER put CLERK_SECRET_KEY here!)
-  // Replace with your key from Clerk Dashboard -> Configure -> API Keys (e.g. "pk_test_...")
-  clerkPublishableKey: (runtimeOverrides.clerkPublishableKey || 'pk_test_bWVhc3VyZWQtbGlvbmVzcy03Mi5jbGVyay5hY2NvdW50cy5kZXYk').trim(),
+  // Production key from Clerk Dashboard -> Configure -> API Keys
+  clerkPublishableKey: (runtimeOverrides.clerkPublishableKey || 'pk_live_Y2xlcmsuaWttYWxpbWFuLm15JA').trim(),
 
   // Optional explicit Clerk Frontend API domain (auto-derived from publishable key if left blank)
-  clerkFrontendApi: (runtimeOverrides.clerkFrontendApi || 'measured-lioness-72.clerk.accounts.dev')
+  clerkFrontendApi: (runtimeOverrides.clerkFrontendApi || 'clerk.ikmaliman.my')
     .trim()
     .replace(/^https?:\/\//i, '')
     .replace(/\/+$/, ''),
