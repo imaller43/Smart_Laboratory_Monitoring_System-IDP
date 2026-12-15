@@ -76,6 +76,8 @@
           <div class="dash-btn-row">
             <button type="submit" class="btn-save-formula">Save &amp; Connect Wi-Fi</button>
             <button type="button" class="btn-calc" id="btnScanWifi" onclick="scanWifiNetworks()">Scan Wi-Fi</button>
+            <button type="button" class="btn-calc" id="btnDisconnectWifi" onclick="disconnectWifi()" disabled
+              style="border-color:#fca5a5;color:#dc2626;" title="Disconnect from Wi-Fi STA while keeping Direct AP active">Disconnect Wi-Fi</button>
             <span class="form-status-msg" id="wifiMsg"></span>
           </div>
         </form>
@@ -279,12 +281,15 @@
         badge.className = STATE_CLASSES[st] || 'state-normal';
 
         const wb = document.getElementById('wifiConnBadge');
+        const btnDisc = document.getElementById('btnDisconnectWifi');
         if (d.wifiConnected) {
           wb.textContent = '\u25cf Connected (' + (d.ssid || 'WiFi') + ')';
           wb.className = 'mqtt-conn-badge connected';
+          if (btnDisc) { btnDisc.disabled = false; btnDisc.style.opacity = '1'; }
         } else {
           wb.textContent = '\u25cf AP Mode (' + (d.apSsid || 'ESP32-AP') + ')';
           wb.className = 'mqtt-conn-badge disconnected';
+          if (btnDisc) { btnDisc.disabled = true; btnDisc.style.opacity = '0.45'; }
         }
 
         if (!initialLoaded) {
@@ -454,6 +459,33 @@
       } catch (err) {
         msg.style.color = '#dc2626';
         msg.textContent = 'Reconnecting Wi-Fi...';
+      }
+    }
+
+    async function disconnectWifi() {
+      if (!confirm('Disconnect ESP32-S3 from Wi-Fi? Direct AP (LabSafety-S3-Setup / 192.168.4.1) stays active, and saved credentials are kept.')) {
+        return;
+      }
+      const btn = document.getElementById('btnDisconnectWifi');
+      const msg = document.getElementById('wifiMsg');
+      btn.disabled = true;
+      msg.style.color = '#d97706';
+      msg.textContent = 'Disconnecting Wi-Fi...';
+      try {
+        const r = await fetch('/disconnectWifi', { method: 'POST' });
+        const txt = await r.text();
+        if (r.ok) {
+          msg.style.color = '#16a34a';
+          msg.textContent = txt || 'Wi-Fi disconnected (AP mode active).';
+          setTimeout(fetchStatus, 1500);
+        } else {
+          msg.style.color = '#dc2626';
+          msg.textContent = txt || 'Disconnect failed.';
+          btn.disabled = false;
+        }
+      } catch (err) {
+        msg.style.color = '#d97706';
+        msg.textContent = 'Disconnected — reconnect via AP LabSafety-S3-Setup (192.168.4.1).';
       }
     }
 

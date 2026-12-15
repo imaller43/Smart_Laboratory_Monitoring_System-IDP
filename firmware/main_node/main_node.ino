@@ -29,8 +29,8 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 
-#define FIRMWARE_VERSION 1.9f
-float currentFsVersion = 1.5f;
+#define FIRMWARE_VERSION 2.0f
+float currentFsVersion = 1.6f;
 
 // ─── Hardcoded Public Azure WSS MQTT Endpoint (Option 2 Security) ───────────
 const char *MQTT_BROKER_HOST = "lab-mqtt.ikmaliman.my";
@@ -233,6 +233,7 @@ unsigned long lastWifiRetry = 0;
 const unsigned long wifiRetryInterval = 30000;
 bool wifiStaConnecting = false;
 unsigned long wifiStaConnectStart = 0;
+bool wifiManualDisconnect = false;
 bool shouldReboot = false;
 volatile bool otaRunning = false;
 String lastOtaStatus = "";
@@ -1716,6 +1717,7 @@ void handleSaveWifi() {
     strlcpy(wifiPass, newPass.c_str(), sizeof(wifiPass));
   }
   saveConfig();
+  wifiManualDisconnect = false;
   server.send(200, "text/plain", "Wi-Fi credentials saved! Reconnecting...");
   delay(200);
   WiFi.disconnect(false, false);
@@ -1724,6 +1726,21 @@ void handleSaveWifi() {
   wifiStaConnecting = true;
   wifiStaConnectStart = millis();
   lastWifiRetry = millis();
+}
+
+void handleDisconnectWifi() {
+  if (!requireAuth())
+    return;
+  wifiManualDisconnect = true;
+  wifiStaConnecting = false;
+  server.send(200, "text/plain",
+              "Wi-Fi disconnected! AP mode active on 192.168.4.1 (saved "
+              "credentials kept).");
+  delay(250);
+  wsBridge.setConnected(false);
+  strlcpy(noderedTgStatus, "offline", sizeof(noderedTgStatus));
+  WiFi.disconnect(false, false);
+  wsClient.disconnect();
 }
 
 void handleSaveAuth() {
@@ -2009,6 +2026,7 @@ void setup() {
   server.on("/refreshSgp30", HTTP_POST, handleRefreshSgp30);
   server.on("/scanWifi", HTTP_GET, handleScanWifi);
   server.on("/saveWifi", HTTP_POST, handleSaveWifi);
+  server.on("/disconnectWifi", HTTP_POST, handleDisconnectWifi);
   server.on("/saveAuth", HTTP_POST, handleSaveAuth);
   server.on("/getConfig", HTTP_GET, handleGetConfig);
   server.on("/save", HTTP_POST, handleSaveIotAlerts);
@@ -2186,7 +2204,8 @@ void loop() {
         wifiStaConnecting = false;
         lastWifiRetry = now;
       }
-    } else if (strlen(wifiSsid) > 0 && WiFi.softAPgetStationNum() == 0 &&
+    } else if (!wifiManualDisconnect && strlen(wifiSsid) > 0 &&
+               WiFi.softAPgetStationNum() == 0 &&
                (now - lastWifiRetry >= wifiRetryInterval)) {
       // Retry saved Wi-Fi every 30s only when no laptop/phone is using the Setup AP
       WiFi.begin(wifiSsid, wifiPass);
