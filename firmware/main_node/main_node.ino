@@ -29,7 +29,7 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 
-#define FIRMWARE_VERSION 1.8f
+#define FIRMWARE_VERSION 1.9f
 float currentFsVersion = 1.5f;
 
 // ─── Hardcoded Public Azure WSS MQTT Endpoint (Option 2 Security) ───────────
@@ -229,6 +229,10 @@ char noderedTgStatus[24] = "offline";
 unsigned long lastPeriodicAlertMs = 0;
 unsigned long lastMqttRetry = 0;
 const unsigned long mqttRetryInterval = 5000;
+unsigned long lastWifiRetry = 0;
+const unsigned long wifiRetryInterval = 30000;
+bool wifiStaConnecting = false;
+unsigned long wifiStaConnectStart = 0;
 bool shouldReboot = false;
 volatile bool otaRunning = false;
 String lastOtaStatus = "";
@@ -1617,27 +1621,83 @@ void handleRefreshSgp30() {
 void handleScanWifi() {
   if (!requireAuth())
     return;
-  int n = WiFi.scanNetworks();
+
+  // Pause any in-progress STA reconnect attempt so Wi-Fi scanner is free & AP stays stable
+  if (WiFi.status() != WL_CONNECTED) {
+    WiFi.disconnect(false, false);
+    wifiStaConnecting = false;
+    delay(60);
+  }
+  WiFi.scanDelete();
+
+  // Fast 150 ms/channel active scan keeps SoftAP clients connected; retry once if busy
+  int n = WiFi.scanNetworks(false, false, false, 150);
+  if (n <= 0) {
+    WiFi.scanDelete();
+    delay(150);
+    n = WiFi.scanNetworks(false, false, false, 200);
+  }
+
+  // Deduplicate SSIDs (keep strongest RSSI) and sort strongest-first
+  struct ScannedNet {
+    String ssid;
+    int32_t rssi;
+  };
+  ScannedNet nets[25];
+  int uniqueCount = 0;
+  for (int i = 0; i < n; i++) {
+    String s = WiFi.SSID(i);
+    if (s.length() == 0)
+      continue;
+    int32_t r = WiFi.RSSI(i);
+    int found = -1;
+    for (int j = 0; j < uniqueCount; j++) {
+      if (nets[j].ssid == s) {
+        found = j;
+        break;
+      }
+    }
+    if (found >= 0) {
+      if (r > nets[found].rssi)
+        nets[found].rssi = r;
+    } else if (uniqueCount < 25) {
+      nets[uniqueCount].ssid = s;
+      nets[uniqueCount].rssi = r;
+      uniqueCount++;
+    }
+  }
+  WiFi.scanDelete();
+
+  for (int i = 0; i < uniqueCount - 1; i++) {
+    for (int j = i + 1; j < uniqueCount; j++) {
+      if (nets[j].rssi > nets[i].rssi) {
+        ScannedNet tmp = nets[i];
+        nets[i] = nets[j];
+        nets[j] = tmp;
+      }
+    }
+  }
+
 #if ARDUINOJSON_VERSION_MAJOR >= 7
   JsonDocument doc;
   JsonArray arr = doc.to<JsonArray>();
-  for (int i = 0; i < n; i++) {
+  for (int i = 0; i < uniqueCount; i++) {
     JsonObject obj = arr.add<JsonObject>();
-    obj["ssid"] = WiFi.SSID(i);
-    obj["rssi"] = WiFi.RSSI(i);
+    obj["ssid"] = nets[i].ssid;
+    obj["rssi"] = nets[i].rssi;
   }
 #else
   DynamicJsonDocument doc(2048);
   JsonArray arr = doc.to<JsonArray>();
-  for (int i = 0; i < n; i++) {
+  for (int i = 0; i < uniqueCount; i++) {
     JsonObject obj = arr.createNestedObject();
-    obj["ssid"] = WiFi.SSID(i);
-    obj["rssi"] = WiFi.RSSI(i);
+    obj["ssid"] = nets[i].ssid;
+    obj["rssi"] = nets[i].rssi;
   }
 #endif
-  WiFi.scanDelete();
   String out;
   serializeJson(doc, out);
+  server.sendHeader("Cache-Control", "no-cache");
   server.send(200, "application/json", out);
 }
 
@@ -1658,8 +1718,12 @@ void handleSaveWifi() {
   saveConfig();
   server.send(200, "text/plain", "Wi-Fi credentials saved! Reconnecting...");
   delay(200);
-  WiFi.disconnect();
+  WiFi.disconnect(false, false);
+  delay(100);
   WiFi.begin(wifiSsid, wifiPass);
+  wifiStaConnecting = true;
+  wifiStaConnectStart = millis();
+  lastWifiRetry = millis();
 }
 
 void handleSaveAuth() {
@@ -1875,16 +1939,23 @@ void setup() {
     loraReady = true;
   }
 
-  // 6. Start Wi-Fi (AP + STA so portal is always reachable)
+  // 6. Start Wi-Fi (AP + STA on fixed channel 1; disable aggressive auto-reconnect
+  //    so background STA channel-hopping never drops direct AP setup clients)
+  WiFi.persistent(false);
   WiFi.mode(WIFI_AP_STA);
   WiFi.setSleep(false);
-  WiFi.softAP(AP_FALLBACK_SSID, AP_FALLBACK_PASS);
+  WiFi.setAutoReconnect(false);
+  WiFi.softAP(AP_FALLBACK_SSID, AP_FALLBACK_PASS, 1, 0, 4);
 
   if (strlen(wifiSsid) > 0) {
     WiFi.begin(wifiSsid, wifiPass);
     unsigned long startWait = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - startWait < 10000) {
       delay(250);
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+      WiFi.disconnect(false, false);
+      lastWifiRetry = millis();
     }
   }
 
@@ -2088,19 +2159,40 @@ void loop() {
   server.handleClient();
   ArduinoOTA.handle();
 
-  wsClient.loop();
-  mqtt.loop();
-
-  if (WiFi.status() != WL_CONNECTED || !mqtt.connected()) {
-    strlcpy(noderedTgStatus, "offline", sizeof(noderedTgStatus));
-  }
-
   unsigned long now = millis();
 
-  if (WiFi.status() == WL_CONNECTED && !mqtt.connected()) {
-    if (now - lastMqttRetry > mqttRetryInterval) {
-      lastMqttRetry = now;
-      reconnectMQTT();
+  // Manage Wi-Fi STA reconnect cleanly without disturbing active Direct AP clients
+  if (WiFi.status() == WL_CONNECTED) {
+    wifiStaConnecting = false;
+    wsClient.loop();
+    mqtt.loop();
+    if (!mqtt.connected()) {
+      strlcpy(noderedTgStatus, "offline", sizeof(noderedTgStatus));
+      if (now - lastMqttRetry > mqttRetryInterval) {
+        lastMqttRetry = now;
+        reconnectMQTT();
+      }
+    }
+  } else {
+    if (mqtt.connected())
+      mqtt.disconnect();
+    wsBridge.setConnected(false);
+    strlcpy(noderedTgStatus, "offline", sizeof(noderedTgStatus));
+
+    if (wifiStaConnecting) {
+      // Stop failed STA connect after 12s so SoftAP stays locked and stable
+      if (now - wifiStaConnectStart >= 12000UL) {
+        WiFi.disconnect(false, false);
+        wifiStaConnecting = false;
+        lastWifiRetry = now;
+      }
+    } else if (strlen(wifiSsid) > 0 && WiFi.softAPgetStationNum() == 0 &&
+               (now - lastWifiRetry >= wifiRetryInterval)) {
+      // Retry saved Wi-Fi every 30s only when no laptop/phone is using the Setup AP
+      WiFi.begin(wifiSsid, wifiPass);
+      wifiStaConnecting = true;
+      wifiStaConnectStart = now;
+      lastWifiRetry = now;
     }
   }
 
