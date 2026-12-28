@@ -208,12 +208,17 @@ flowchart LR
 ---
 
 ### Section 6: POTENTIAL OF COMMERCIALIZATION
-*(Target: ~70 words — data-backed business case using your actual BOM + survey)*
+*(Target: ~70 words — data-backed business case using your actual verified BOM + survey)*
 
-* **High Cost-Performance Advantage:** Total hardware BOM is **~RM 207/unit** (~RM 250–300 with custom PCBs and ABS enclosures), delivering industrial-grade monitoring at **< 10%** of conventional lab BMS systems (RM 3,000–15,000+).
-* **Validated Market Price Fit:** In our survey, **84.8%** of staff cited an acceptable commercial price **under RM 1,000** (47.8% at RM 500–1,000; 37.0% under RM 500), creating strong institutional pricing headroom, backed by **88.1%** student adoption support.
+* **High Cost-Performance Advantage:** Actual complete prototype cost (including custom PCBs, enclosures, antennas, and power supply) is **RM 301.66** (`RM 223.27` Main Node + `RM 78.39` shared LoRa Gateway), delivering multi-hazard edge safety at **< 10%** of commercial lab BMS systems (RM 3,000 to RM 15,000+).
+* **Validated Market Price Fit:** In our survey, **84.8%** of staff cited an acceptable commercial price **under RM 1,000** (47.8% at RM 500 to RM 1,000; 37.0% under RM 500), creating strong institutional pricing headroom, backed by **88.1%** student adoption support.
 * **Target Markets:** University & TVET teaching laboratories, school STEM labs, SME chemical/electronics R&D facilities, and pharmaceutical storage rooms.
-* **Scalable Deployment Model:** Supports both **standalone** (preferred by **60.9%** of staff) and **retrofit relay integration** (**30.4%**). Shared `esp32_fleet` credentials and `+ Add Room` dashboard onboarding enable **Hardware + Institutional Cloud/Maintenance SaaS** scaling across entire campuses.
+* **Scalable Multi-Room Economics:** Because one `RM 78.39` LoRa gateway serves an entire floor/wing, each additional laboratory room costs only **RM 223.27** (`esp32_fleet` + `+ Add Room`), supporting both **standalone** (**60.9%**) and **retrofit relay** (**30.4%**) deployment under a Hardware + Institutional Cloud SaaS model.
+
+#### Verified Actual Hardware BOM Breakdown (Complete Dual-Node Prototype)
+* **Main Node (`ESP32-S3-N16R8`, 21 items):** **RM 223.27** (MCU RM 29.98, BME280 RM 30.56, SGP30 RM 28.83, HLK-LD2410C Radar RM 21.52, LoRa SX1278 RM 18.02, 12V DC Adapter RM 13.65, 2× 5V DC Fans RM 12.32, ABS Enclosure RM 11.90, 1.3" OLED RM 9.05, Custom PCB RM 7.70, Capacitors RM 7.00, Misting Module RM 6.74, Toggle Switch RM 4.90, LM2596S RM 3.99, 2-Ch Relay RM 3.99, Antenna RM 3.47, Active Buzzer RM 2.50, WS2812B LED RM 2.32, Hardware/Headers/Standoffs RM 2.00, IR Flame RM 1.67, AMS1117 RM 1.16)
+* **Backup Gateway Node (`Seeed Studio XIAO ESP32C3`, 9 items):** **RM 78.39** (XIAO ESP32C3 RM 39.95, LoRa SX1278 RM 18.02, ABS Enclosure RM 4.90, Antenna RM 3.47, Capacitors RM 3.40, Custom PCB RM 3.40, Tantalum Capacitor RM 3.09, AMS1117 RM 1.16, Hardware/Standoffs RM 1.00)
+* **Total Complete Dual-Node Prototype:** **RM 301.66**
 
 > **INOTEK Booth Pro Tip:** Place a small **`2.2 × 2.2 cm` QR Code** at the bottom-right corner of Section 6 labeled **"Scan for Live Dashboard Demo"** pointing to your Netlify Guest Dashboard URL so judges can view live telemetry directly on their phones!
 
