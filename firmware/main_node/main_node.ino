@@ -29,7 +29,7 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 
-#define FIRMWARE_VERSION 2.1f
+#define FIRMWARE_VERSION 2.2f
 float currentFsVersion = 1.6f;
 
 // Automatic Environmental Ventilation Thresholds (Objective 2, inside STATE_NORMAL)
@@ -203,10 +203,18 @@ struct TimingSample {
   float humidity;
   uint16_t tvoc;
 };
-const int TIMING_LOG_CAP = 20;
+const int TIMING_LOG_CAP = 100;
 TimingSample timingLog[TIMING_LOG_CAP];
 int timingLogCount = 0;
 int timingLogHead = 0;
+// Cumulative counters (never overwritten until Clear Log is clicked)
+uint32_t totalIsrCount = 0;
+double totalIsrSumMs = 0.0;
+double totalIsrMaxMs = 0.0;
+uint32_t totalI2cCount = 0;
+double totalI2cSumMs = 0.0;
+double totalI2cMaxMs = 0.0;
+uint32_t stateHitCount[5] = {0, 0, 0, 0, 0}; // [0]=EnvFanON, [1..4]=ST1..ST4
 
 // ============================================================================
 //  HARDWARE DRIVER INSTANCES & DETECTION FLAGS
@@ -1073,6 +1081,7 @@ void sensorAndSafetyTask(void *pv) {
       bool envFanChanged = (currentState == STATE_NORMAL &&
                             nextState == STATE_NORMAL &&
                             envVentActive != prevEnvVent);
+      bool envFanTurnedOn = (envFanChanged && envVentActive);
 
       bool stateChanged = (nextState != currentState);
       SafetyState prevState = currentState;
@@ -1082,10 +1091,18 @@ void sensorAndSafetyTask(void *pv) {
       updateActuatorsAndLed(currentState, envVentActive, fanOn, atomOn, buzzOn);
       uint32_t actDoneUs = (uint32_t)micros();
 
-      // Record exact local actuation time (microseconds) whenever state or env fan changes
-      if (stateChanged || envFanChanged) {
+      // Log ONLY rising hazard/glitch activations & Env Fan ON (ignore cool-down drops like ST3->ST2->ST1->ST0)
+      bool isRecoveryDrop =
+          (currentState == STATE_NORMAL) ||
+          (prevState == STATE_EMERGENCY && currentState != STATE_EMERGENCY) ||
+          (prevState == STATE_CRITICAL && currentState == STATE_WARNING);
+      bool shouldLogActivation =
+          (stateChanged && !isRecoveryDrop) || envFanTurnedOn;
+
+      if (shouldLogActivation) {
         uint32_t elapsedUs =
             wasFlameIsr ? (actDoneUs - isrStartUs) : (actDoneUs - evalStartUs);
+        double elapsedMs = elapsedUs / 1000.0;
         if (sensorMutex &&
             xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
           timingLog[timingLogHead] = {
@@ -1094,12 +1111,28 @@ void sensorAndSafetyTask(void *pv) {
           timingLogHead = (timingLogHead + 1) % TIMING_LOG_CAP;
           if (timingLogCount < TIMING_LOG_CAP)
             timingLogCount++;
+          if (wasFlameIsr) {
+            totalIsrCount++;
+            totalIsrSumMs += elapsedMs;
+            if (elapsedMs > totalIsrMaxMs)
+              totalIsrMaxMs = elapsedMs;
+          } else {
+            totalI2cCount++;
+            totalI2cSumMs += elapsedMs;
+            if (elapsedMs > totalI2cMaxMs)
+              totalI2cMaxMs = elapsedMs;
+          }
+          if (envFanTurnedOn) {
+            stateHitCount[0]++;
+          } else if ((int)currentState >= 1 && (int)currentState <= 4) {
+            stateHitCount[(int)currentState]++;
+          }
           xSemaphoreGive(sensorMutex);
         }
         Serial.printf("[TIMING] %s | ST%u->ST%u | Local Actuation: %.2f ms | T:%.1fC H:%.1f%% TVOC:%u Fan:%s\n",
                       wasFlameIsr ? "Flame ISR" : "I2C Eval",
                       (unsigned)prevState, (unsigned)currentState,
-                      elapsedUs / 1000.0f, t, h, tvoc, fanOn ? "ON" : "OFF");
+                      (float)elapsedMs, t, h, tvoc, fanOn ? "ON" : "OFF");
       }
 
       // Update shared snapshot under Mutex
@@ -1643,6 +1676,14 @@ void handleTimingPage() {
         xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
       timingLogCount = 0;
       timingLogHead = 0;
+      totalIsrCount = 0;
+      totalIsrSumMs = 0.0;
+      totalIsrMaxMs = 0.0;
+      totalI2cCount = 0;
+      totalI2cSumMs = 0.0;
+      totalI2cMaxMs = 0.0;
+      for (int k = 0; k < 5; k++)
+        stateHitCount[k] = 0;
       xSemaphoreGive(sensorMutex);
     }
     server.sendHeader("Location", "/timing");
@@ -1654,10 +1695,22 @@ void handleTimingPage() {
   TimingSample copyBuf[TIMING_LOG_CAP];
   int cnt = 0;
   int head = 0;
+  uint32_t nIsr = 0, nI2c = 0;
+  double sumIsr = 0.0, maxIsr = 0.0, sumI2c = 0.0, maxI2c = 0.0;
+  uint32_t hits[5] = {0, 0, 0, 0, 0};
+
   if (sensorMutex && xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     snap = latestSnapshot;
     cnt = timingLogCount;
     head = timingLogHead;
+    nIsr = totalIsrCount;
+    sumIsr = totalIsrSumMs;
+    maxIsr = totalIsrMaxMs;
+    nI2c = totalI2cCount;
+    sumI2c = totalI2cSumMs;
+    maxI2c = totalI2cMaxMs;
+    for (int k = 0; k < 5; k++)
+      hits[k] = stateHitCount[k];
     for (int i = 0; i < cnt; i++) {
       int idx = (head - cnt + i + TIMING_LOG_CAP) % TIMING_LOG_CAP;
       copyBuf[i] = timingLog[idx];
@@ -1667,57 +1720,42 @@ void handleTimingPage() {
     snap = latestSnapshot;
   }
 
-  double sumIsr = 0.0, maxIsr = 0.0;
-  int nIsr = 0;
-  double sumI2c = 0.0, maxI2c = 0.0;
-  int nI2c = 0;
-  for (int i = 0; i < cnt; i++) {
-    double ms = copyBuf[i].elapsed_us / 1000.0;
-    if (copyBuf[i].isFlameIsr) {
-      sumIsr += ms;
-      if (ms > maxIsr)
-        maxIsr = ms;
-      nIsr++;
-    } else {
-      sumI2c += ms;
-      if (ms > maxI2c)
-        maxI2c = ms;
-      nI2c++;
-    }
-  }
-
   String html;
-  html.reserve(3500);
+  html.reserve(6000);
   html += "<!DOCTYPE html><html><head><meta charset='utf-8'>";
   html += "<meta name='viewport' content='width=device-width,initial-scale=1'>";
   html += "<meta http-equiv='refresh' content='3'>";
   html += "<title>ESP32 Local Timing Log</title>";
-  html += "<style>body{font-family:Arial,sans-serif;max-width:860px;margin:16px auto;padding:0 12px;color:#111}";
-  html += "table{border-collapse:collapse;width:100%;margin-top:12px;font-size:14px}";
-  html += "th,td{border:1px solid #999;padding:6px 8px;text-align:center}th{background:#eee}";
-  html += ".box{background:#f5f5f5;border:1px solid #ccc;padding:10px;margin:10px 0;line-height:1.6}";
+  html += "<style>body{font-family:Arial,sans-serif;max-width:900px;margin:16px auto;padding:0 12px;color:#111}";
+  html += "table{border-collapse:collapse;width:100%;margin-top:12px;font-size:13.5px}";
+  html += "th,td{border:1px solid #999;padding:5px 7px;text-align:center}th{background:#eee}";
+  html += ".box{background:#f5f5f5;border:1px solid #ccc;padding:10px;margin:10px 0;line-height:1.65}";
   html += "a.btn{display:inline-block;padding:6px 12px;background:#222;color:#fff;text-decoration:none;border-radius:4px;margin-right:8px}</style></head><body>";
-  html += "<h2>Local Actuation Timing Benchmark (FW v" + String(FIRMWARE_VERSION, 1) + ")</h2>";
+  html += "<h2>Local Actuation Timing Benchmark (FW v" + String(FIRMWARE_VERSION, 1) + " - Activations Only, Cap=100)</h2>";
   html += "<div class='box'><b>Live Status:</b> ST" + String((int)snap.state) + " (" + String(STATE_LABELS[snap.state]) + ")";
   html += " | T: " + String(snap.temp, 1) + " C | H: " + String(snap.humidity, 1) + "% | TVOC: " + String(snap.tvoc) + " ppb";
   html += " | Flame: " + String(snap.flame ? "1" : "0") + " | Fan: <b>" + String(snap.fanOn ? "ON" : "OFF") + "</b>";
   html += "<br><b>Env Fan Rule (ST0):</b> ON at T &gt;= " + String(ENV_FAN_TEMP_ON_C, 1) + " C or H &gt;= " + String(ENV_FAN_HUM_ON_PCT, 0) + "% (OFF below " + String(ENV_FAN_TEMP_OFF_C, 1) + " C &amp; " + String(ENV_FAN_HUM_OFF_PCT, 0) + "%)</div>";
-  html += "<div class='box'><b>Flame ISR Local Delay (n=" + String(nIsr) + "):</b> Mean = ";
+  html += "<div class='box'><b>Cumulative Flame ISR Delay (n=" + String(nIsr) + "):</b> Mean = ";
   html += (nIsr > 0 ? String(sumIsr / nIsr, 2) : "-") + " ms | Max = " + (nIsr > 0 ? String(maxIsr, 2) : "-") + " ms<br>";
-  html += "<b>I2C Sensor Eval Local Delay (n=" + String(nI2c) + "):</b> Mean = ";
-  html += (nI2c > 0 ? String(sumI2c / nI2c, 2) : "-") + " ms | Max = " + (nI2c > 0 ? String(maxI2c, 2) : "-") + " ms</div>";
+  html += "<b>Cumulative I2C Eval Delay (n=" + String(nI2c) + "):</b> Mean = ";
+  html += (nI2c > 0 ? String(sumI2c / nI2c, 2) : "-") + " ms | Max = " + (nI2c > 0 ? String(maxI2c, 2) : "-") + " ms<br>";
+  html += "<b>Recorded Activations:</b> ST1(Warn)=" + String(hits[1]) + " | ST2(Crit)=" + String(hits[2]) + " | ST3(Fire)=" + String(hits[3]) + " | ST4(Glitch)=" + String(hits[4]) + " | ST0-EnvFanON=" + String(hits[0]) + " <i>(recovery drops ignored)</i></div>";
   html += "<a class='btn' href='/timing'>Refresh Now</a><a class='btn' href='/timing?reset=1'>Clear Log</a>";
-  html += "<table><tr><th>#</th><th>Uptime (s)</th><th>Source</th><th>Transition</th><th>Local Delay (ms)</th><th>Temp (C)</th><th>Hum (%)</th><th>TVOC (ppb)</th><th>Fan</th></tr>";
+  html += "<table><tr><th>#</th><th>Uptime (s)</th><th>Source</th><th>Activation</th><th>Local Delay (ms)</th><th>Temp (C)</th><th>Hum (%)</th><th>TVOC (ppb)</th><th>Fan</th></tr>";
   for (int i = cnt - 1; i >= 0; i--) {
+    String trans = (copyBuf[i].fromState == 0 && copyBuf[i].toState == 0)
+                       ? "ST0 (Env Fan ON)"
+                       : ("ST" + String(copyBuf[i].fromState) + " -&gt; ST" + String(copyBuf[i].toState));
     html += "<tr><td>" + String(i + 1) + "</td><td>" + String(copyBuf[i].uptime_s) + "</td><td>";
     html += (copyBuf[i].isFlameIsr ? "Flame ISR" : "I2C Eval");
-    html += "</td><td>ST" + String(copyBuf[i].fromState) + " -&gt; ST" + String(copyBuf[i].toState) + "</td><td><b>";
+    html += "</td><td>" + trans + "</td><td><b>";
     html += String(copyBuf[i].elapsed_us / 1000.0, 2) + "</b></td><td>" + String(copyBuf[i].temp, 1);
     html += "</td><td>" + String(copyBuf[i].humidity, 1) + "</td><td>" + String(copyBuf[i].tvoc);
     html += "</td><td>" + String(copyBuf[i].fanOn ? "ON" : "OFF") + "</td></tr>";
   }
   if (cnt == 0) {
-    html += "<tr><td colspan='9'>No state or fan transitions recorded yet. Trigger a sensor to record timing.</td></tr>";
+    html += "<tr><td colspan='9'>No activations recorded yet. Trigger a hazard, glitch, or Temp &gt;= 35 C to log.</td></tr>";
   }
   html += "</table></body></html>";
 
