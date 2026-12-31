@@ -29,8 +29,14 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 
-#define FIRMWARE_VERSION 2.0f
+#define FIRMWARE_VERSION 2.1f
 float currentFsVersion = 1.6f;
+
+// Automatic Environmental Ventilation Thresholds (Objective 2, inside STATE_NORMAL)
+const float ENV_FAN_TEMP_ON_C = 35.0f;   // Turn fans ON when Temp >= 35.0 C
+const float ENV_FAN_TEMP_OFF_C = 34.0f;  // Hysteresis: OFF once Temp <= 34.0 C
+const float ENV_FAN_HUM_ON_PCT = 75.0f;  // Turn fans ON when Humidity >= 75.0%
+const float ENV_FAN_HUM_OFF_PCT = 72.0f; // Hysteresis: OFF once Humidity <= 72.0%
 
 // ─── Hardcoded Public Azure WSS MQTT Endpoint (Option 2 Security) ───────────
 const char *MQTT_BROKER_HOST = "lab-mqtt.ikmaliman.my";
@@ -177,9 +183,30 @@ SensorSnapshot latestSnapshot = {25.0f, 55.0f, 1013.2f, 0,
                                  0,     STATE_NORMAL,   false,
                                  false, false};
 
-// Flame ISR flag
+// Flame ISR flag + microsecond timestamp for local actuation timing
 volatile bool flameIsrTriggered = false;
-void IRAM_ATTR onFlameISR() { flameIsrTriggered = true; }
+volatile uint32_t flameIsrUs = 0;
+void IRAM_ATTR onFlameISR() {
+  flameIsrTriggered = true;
+  flameIsrUs = (uint32_t)micros();
+}
+
+// Wireless Local Actuation Timing Ring Buffer (Viewable at http://<ESP_IP>/timing)
+struct TimingSample {
+  uint32_t uptime_s;
+  uint32_t elapsed_us;
+  uint8_t fromState;
+  uint8_t toState;
+  bool isFlameIsr;
+  bool fanOn;
+  float temp;
+  float humidity;
+  uint16_t tvoc;
+};
+const int TIMING_LOG_CAP = 20;
+TimingSample timingLog[TIMING_LOG_CAP];
+int timingLogCount = 0;
+int timingLogHead = 0;
 
 // ============================================================================
 //  HARDWARE DRIVER INSTANCES & DETECTION FLAGS
@@ -715,14 +742,15 @@ void triggerOTA() {
 // ============================================================================
 //  CORE 1: SENSOR POLLING, DISPLAY & SAFETY STATE MACHINE TASK
 // ============================================================================
-void updateActuatorsAndLed(SafetyState state, bool &fanOut, bool &atomOut,
-                           bool &buzzOut) {
+void updateActuatorsAndLed(SafetyState state, bool envVentActive, bool &fanOut,
+                           bool &atomOut, bool &buzzOut) {
   unsigned long now = millis();
   uint32_t ledColor = 0;
 
   switch (state) {
   case STATE_NORMAL:
-    fanOut = false;
+    // Objective 2: Automatic ventilation fan control by Temp (>=35C) or Humidity (>=75%)
+    fanOut = envVentActive;
     atomOut = false;
     buzzOut = false;
     ledColor = strip.Color(0, 180, 0); // Green
@@ -835,6 +863,7 @@ void sensorAndSafetyTask(void *pv) {
   bool baselineValidated = false;
   SafetyState currentState = STATE_NORMAL;
   PresenceType lastPublishedPresence = PRESENCE_NONE;
+  bool envVentActive = false;
   bool envLatched = false;
   float latchedTemp = 25.0f;
   float latchedHumidity = 55.0f;
@@ -903,8 +932,11 @@ void sensorAndSafetyTask(void *pv) {
 
     // 3. Strictly 1Hz (1000ms) I2C Polling for BME280 & SGP30 + OLED update
     bool trigger1HzEval = (now - lastPollMs >= 1000UL);
-    if (trigger1HzEval || flameIsrTriggered) {
+    bool wasFlameIsr = flameIsrTriggered;
+    if (trigger1HzEval || wasFlameIsr) {
       flameIsrTriggered = false;
+      uint32_t isrStartUs = flameIsrUs;
+      uint32_t evalStartUs = (uint32_t)micros();
 
       float t = latestSnapshot.temp;
       float h = latestSnapshot.humidity;
@@ -1028,11 +1060,47 @@ void sensorAndSafetyTask(void *pv) {
         }
       }
 
+      bool prevEnvVent = envVentActive;
+      if (!envVentActive) {
+        if (t >= ENV_FAN_TEMP_ON_C || h >= ENV_FAN_HUM_ON_PCT) {
+          envVentActive = true;
+        }
+      } else {
+        if (t <= ENV_FAN_TEMP_OFF_C && h <= ENV_FAN_HUM_OFF_PCT) {
+          envVentActive = false;
+        }
+      }
+      bool envFanChanged = (currentState == STATE_NORMAL &&
+                            nextState == STATE_NORMAL &&
+                            envVentActive != prevEnvVent);
+
       bool stateChanged = (nextState != currentState);
+      SafetyState prevState = currentState;
       currentState = nextState;
 
       bool fanOn = false, atomOn = false, buzzOn = false;
-      updateActuatorsAndLed(currentState, fanOn, atomOn, buzzOn);
+      updateActuatorsAndLed(currentState, envVentActive, fanOn, atomOn, buzzOn);
+      uint32_t actDoneUs = (uint32_t)micros();
+
+      // Record exact local actuation time (microseconds) whenever state or env fan changes
+      if (stateChanged || envFanChanged) {
+        uint32_t elapsedUs =
+            wasFlameIsr ? (actDoneUs - isrStartUs) : (actDoneUs - evalStartUs);
+        if (sensorMutex &&
+            xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+          timingLog[timingLogHead] = {
+              (uint32_t)(now / 1000UL), elapsedUs, (uint8_t)prevState,
+              (uint8_t)currentState, wasFlameIsr, fanOn, t, h, tvoc};
+          timingLogHead = (timingLogHead + 1) % TIMING_LOG_CAP;
+          if (timingLogCount < TIMING_LOG_CAP)
+            timingLogCount++;
+          xSemaphoreGive(sensorMutex);
+        }
+        Serial.printf("[TIMING] %s | ST%u->ST%u | Local Actuation: %.2f ms | T:%.1fC H:%.1f%% TVOC:%u Fan:%s\n",
+                      wasFlameIsr ? "Flame ISR" : "I2C Eval",
+                      (unsigned)prevState, (unsigned)currentState,
+                      elapsedUs / 1000.0f, t, h, tvoc, fanOn ? "ON" : "OFF");
+      }
 
       // Update shared snapshot under Mutex
       SensorSnapshot snapCopy;
@@ -1066,7 +1134,8 @@ void sensorAndSafetyTask(void *pv) {
                           currentState == STATE_CRITICAL ||
                           currentState == STATE_EMERGENCY);
       unsigned long pubInterval = isBurstMode ? 1000UL : 180000UL;
-      bool fullPublish = stateChanged || (now - lastPublishMs >= pubInterval);
+      bool fullPublish =
+          stateChanged || envFanChanged || (now - lastPublishMs >= pubInterval);
       bool presenceTypeChanged = (snapCopy.presenceType != lastPublishedPresence);
       bool radarPublish = !fullPublish && !isBurstMode && presenceTypeChanged;
 
@@ -1133,7 +1202,7 @@ void sensorAndSafetyTask(void *pv) {
     } else {
       // Refresh blinking LEDs & buzzer cadence every 50ms between 1Hz polls
       bool fanOn = false, atomOn = false, buzzOn = false;
-      updateActuatorsAndLed(currentState, fanOn, atomOn, buzzOn);
+      updateActuatorsAndLed(currentState, envVentActive, fanOn, atomOn, buzzOn);
     }
 
     vTaskDelay(pdMS_TO_TICKS(50));
@@ -1566,6 +1635,94 @@ void handleGetHealth() {
   serializeJson(doc, out);
   server.sendHeader("Cache-Control", "no-cache");
   server.send(200, "application/json", out);
+}
+
+void handleTimingPage() {
+  if (server.hasArg("reset") && server.arg("reset") == "1") {
+    if (sensorMutex &&
+        xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      timingLogCount = 0;
+      timingLogHead = 0;
+      xSemaphoreGive(sensorMutex);
+    }
+    server.sendHeader("Location", "/timing");
+    server.send(302, "text/plain", "Cleared");
+    return;
+  }
+
+  SensorSnapshot snap;
+  TimingSample copyBuf[TIMING_LOG_CAP];
+  int cnt = 0;
+  int head = 0;
+  if (sensorMutex && xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    snap = latestSnapshot;
+    cnt = timingLogCount;
+    head = timingLogHead;
+    for (int i = 0; i < cnt; i++) {
+      int idx = (head - cnt + i + TIMING_LOG_CAP) % TIMING_LOG_CAP;
+      copyBuf[i] = timingLog[idx];
+    }
+    xSemaphoreGive(sensorMutex);
+  } else {
+    snap = latestSnapshot;
+  }
+
+  double sumIsr = 0.0, maxIsr = 0.0;
+  int nIsr = 0;
+  double sumI2c = 0.0, maxI2c = 0.0;
+  int nI2c = 0;
+  for (int i = 0; i < cnt; i++) {
+    double ms = copyBuf[i].elapsed_us / 1000.0;
+    if (copyBuf[i].isFlameIsr) {
+      sumIsr += ms;
+      if (ms > maxIsr)
+        maxIsr = ms;
+      nIsr++;
+    } else {
+      sumI2c += ms;
+      if (ms > maxI2c)
+        maxI2c = ms;
+      nI2c++;
+    }
+  }
+
+  String html;
+  html.reserve(3500);
+  html += "<!DOCTYPE html><html><head><meta charset='utf-8'>";
+  html += "<meta name='viewport' content='width=device-width,initial-scale=1'>";
+  html += "<meta http-equiv='refresh' content='3'>";
+  html += "<title>ESP32 Local Timing Log</title>";
+  html += "<style>body{font-family:Arial,sans-serif;max-width:860px;margin:16px auto;padding:0 12px;color:#111}";
+  html += "table{border-collapse:collapse;width:100%;margin-top:12px;font-size:14px}";
+  html += "th,td{border:1px solid #999;padding:6px 8px;text-align:center}th{background:#eee}";
+  html += ".box{background:#f5f5f5;border:1px solid #ccc;padding:10px;margin:10px 0;line-height:1.6}";
+  html += "a.btn{display:inline-block;padding:6px 12px;background:#222;color:#fff;text-decoration:none;border-radius:4px;margin-right:8px}</style></head><body>";
+  html += "<h2>Local Actuation Timing Benchmark (FW v" + String(FIRMWARE_VERSION, 1) + ")</h2>";
+  html += "<div class='box'><b>Live Status:</b> ST" + String((int)snap.state) + " (" + String(STATE_LABELS[snap.state]) + ")";
+  html += " | T: " + String(snap.temp, 1) + " C | H: " + String(snap.humidity, 1) + "% | TVOC: " + String(snap.tvoc) + " ppb";
+  html += " | Flame: " + String(snap.flame ? "1" : "0") + " | Fan: <b>" + String(snap.fanOn ? "ON" : "OFF") + "</b>";
+  html += "<br><b>Env Fan Rule (ST0):</b> ON at T &gt;= " + String(ENV_FAN_TEMP_ON_C, 1) + " C or H &gt;= " + String(ENV_FAN_HUM_ON_PCT, 0) + "% (OFF below " + String(ENV_FAN_TEMP_OFF_C, 1) + " C &amp; " + String(ENV_FAN_HUM_OFF_PCT, 0) + "%)</div>";
+  html += "<div class='box'><b>Flame ISR Local Delay (n=" + String(nIsr) + "):</b> Mean = ";
+  html += (nIsr > 0 ? String(sumIsr / nIsr, 2) : "-") + " ms | Max = " + (nIsr > 0 ? String(maxIsr, 2) : "-") + " ms<br>";
+  html += "<b>I2C Sensor Eval Local Delay (n=" + String(nI2c) + "):</b> Mean = ";
+  html += (nI2c > 0 ? String(sumI2c / nI2c, 2) : "-") + " ms | Max = " + (nI2c > 0 ? String(maxI2c, 2) : "-") + " ms</div>";
+  html += "<a class='btn' href='/timing'>Refresh Now</a><a class='btn' href='/timing?reset=1'>Clear Log</a>";
+  html += "<table><tr><th>#</th><th>Uptime (s)</th><th>Source</th><th>Transition</th><th>Local Delay (ms)</th><th>Temp (C)</th><th>Hum (%)</th><th>TVOC (ppb)</th><th>Fan</th></tr>";
+  for (int i = cnt - 1; i >= 0; i--) {
+    html += "<tr><td>" + String(i + 1) + "</td><td>" + String(copyBuf[i].uptime_s) + "</td><td>";
+    html += (copyBuf[i].isFlameIsr ? "Flame ISR" : "I2C Eval");
+    html += "</td><td>ST" + String(copyBuf[i].fromState) + " -&gt; ST" + String(copyBuf[i].toState) + "</td><td><b>";
+    html += String(copyBuf[i].elapsed_us / 1000.0, 2) + "</b></td><td>" + String(copyBuf[i].temp, 1);
+    html += "</td><td>" + String(copyBuf[i].humidity, 1) + "</td><td>" + String(copyBuf[i].tvoc);
+    html += "</td><td>" + String(copyBuf[i].fanOn ? "ON" : "OFF") + "</td></tr>";
+  }
+  if (cnt == 0) {
+    html += "<tr><td colspan='9'>No state or fan transitions recorded yet. Trigger a sensor to record timing.</td></tr>";
+  }
+  html += "</table></body></html>";
+
+  server.sendHeader("Cache-Control", "no-cache");
+  server.send(200, "text/html", html);
 }
 
 void handleGetSensors() {
@@ -2023,6 +2180,7 @@ void setup() {
   server.on("/status", HTTP_GET, handleStatus);
   server.on("/getHealth", HTTP_GET, handleGetHealth);
   server.on("/getSensors", HTTP_GET, handleGetSensors);
+  server.on("/timing", HTTP_GET, handleTimingPage);
   server.on("/refreshSgp30", HTTP_POST, handleRefreshSgp30);
   server.on("/scanWifi", HTTP_GET, handleScanWifi);
   server.on("/saveWifi", HTTP_POST, handleSaveWifi);
