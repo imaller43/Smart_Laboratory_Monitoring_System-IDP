@@ -12,6 +12,7 @@ import {
 } from './config.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const envFanLatchByNode = {};
 
 function svgEl(tag, attrs = {}) {
   const el = document.createElementNS(SVG_NS, tag);
@@ -376,11 +377,38 @@ function renderSafetyAndActuators(telemetry, wsConnected) {
     liveText.textContent = 'CACHED';
   }
 
-  // Fan
-  fanState.className = `actuator-state-pill ${cfg.actuators.fan.pillClass}`;
-  fanState.textContent = cfg.actuators.fan.text;
-  if (cfg.actuators.fan.cardClass) fanCard.classList.add(cfg.actuators.fan.cardClass);
-  if (cfg.actuators.fan.active) fanIcon.querySelector('i').classList.add('fa-spin-slow');
+  // Fan (mirrors ESP32-S3 State 0 environmental cooling rule: ON >= 35°C or >= 75% RH, OFF <= 34°C & <= 72% RH)
+  let fanCfg = cfg.actuators.fan;
+  if (code === 0) {
+    const nodeKey = telemetry.node || 'default';
+    const tempVal = Number(telemetry.temp);
+    const humVal = Number(telemetry.humidity);
+    let envCooling = Boolean(envFanLatchByNode[nodeKey]);
+    if (telemetry.fan_on === true) {
+      envCooling = true;
+    } else if (telemetry.fan_on === false) {
+      envCooling = false;
+    } else if (Number.isFinite(tempVal) && Number.isFinite(humVal)) {
+      if (!envCooling && (tempVal >= 35.0 || humVal >= 75.0)) {
+        envCooling = true;
+      } else if (envCooling && tempVal <= 34.0 && humVal <= 72.0) {
+        envCooling = false;
+      }
+    }
+    envFanLatchByNode[nodeKey] = envCooling;
+    if (envCooling) {
+      fanCfg = {
+        text: 'ON (ENV COOLING)',
+        active: true,
+        pillClass: 'state-on-warn',
+        cardClass: 'is-warn'
+      };
+    }
+  }
+  fanState.className = `actuator-state-pill ${fanCfg.pillClass}`;
+  fanState.textContent = fanCfg.text;
+  if (fanCfg.cardClass) fanCard.classList.add(fanCfg.cardClass);
+  if (fanCfg.active) fanIcon.querySelector('i').classList.add('fa-spin-slow');
 
   // Sprinkler / Atomizer
   sprState.className = `actuator-state-pill ${cfg.actuators.sprinkler.pillClass}`;

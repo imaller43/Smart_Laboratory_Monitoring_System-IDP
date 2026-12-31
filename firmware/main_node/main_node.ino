@@ -29,7 +29,7 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 
-#define FIRMWARE_VERSION 2.3f
+#define FIRMWARE_VERSION 2.4f
 float currentFsVersion = 1.6f;
 
 // Automatic Environmental Ventilation Thresholds (Objective 2, inside STATE_NORMAL)
@@ -1137,13 +1137,14 @@ void sensorAndSafetyTask(void *pv) {
       }
 
       // Dynamic Publishing Rules:
-      // - Mode A (States 0 & 4): 3-min environmental avg + instant MQTT publish on presence_type change
+      // - Mode A (States 0 & 4): 3-min environmental avg (5s live while Env Fan is cooling) + instant radar/fan edge
       // - Mode B (States 1, 2 & 3): 1-sec live burst
-      // - Edge-Trigger Override: immediate publish on any safety state change
+      // - Edge-Trigger Override: immediate publish on any safety state or environmental fan change
       bool isBurstMode = (currentState == STATE_WARNING ||
                           currentState == STATE_CRITICAL ||
                           currentState == STATE_EMERGENCY);
-      unsigned long pubInterval = isBurstMode ? 1000UL : 180000UL;
+      unsigned long pubInterval =
+          isBurstMode ? 1000UL : (envVentActive ? 5000UL : 180000UL);
       bool fullPublish =
           stateChanged || envFanChanged || (now - lastPublishMs >= pubInterval);
       bool presenceTypeChanged = (snapCopy.presenceType != lastPublishedPresence);
@@ -1153,7 +1154,8 @@ void sensorAndSafetyTask(void *pv) {
         lastPublishMs = now;
         lastPublishedPresence = snapCopy.presenceType;
         TelemetryPacket pkt;
-        if (!isBurstMode && !stateChanged && sampleCount > 0) {
+        if (!isBurstMode && !stateChanged && !envFanChanged && !envVentActive &&
+            sampleCount > 0) {
           pkt.temp = (float)(sumTemp / (double)sampleCount);
           pkt.tvoc = (uint16_t)(sumTvoc / sampleCount);
           sumTemp = 0.0;
@@ -1162,6 +1164,11 @@ void sensorAndSafetyTask(void *pv) {
         } else {
           pkt.temp = snapCopy.temp;
           pkt.tvoc = snapCopy.tvoc;
+          if (envFanChanged || envVentActive) {
+            sumTemp = 0.0;
+            sumTvoc = 0;
+            sampleCount = 0;
+          }
         }
         pkt.humidity = snapCopy.humidity;
         pkt.pressure = snapCopy.pressure;
